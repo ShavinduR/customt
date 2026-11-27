@@ -84,7 +84,7 @@ function StorefrontEditor({ open, onClose, vendor, onSaved }) {
         <div>
           <p className="mb-2 text-sm font-medium text-slate-700">Cover photo</p>
           <div className="relative h-32 overflow-hidden rounded-xl bg-gradient-to-r from-brand-600 to-violet-500">
-            {coverUrl && <img src={coverUrl} alt="" className="h-full w-full object-cover" />}
+            {coverUrl && <img src={coverUrl} alt="" onError={(e) => { e.currentTarget.style.display = 'none'; }} className="h-full w-full object-cover" />}
             <div className="absolute bottom-2 right-2 flex gap-2">
               {coverUrl && (
                 <Button size="sm" variant="secondary" onClick={() => setCoverUrl('')}>
@@ -164,7 +164,7 @@ export default function VendorStorefront() {
     <div>
       <Card className="overflow-hidden">
         <div className="relative h-40 bg-gradient-to-r from-brand-600 via-brand-500 to-violet-500 sm:h-56">
-          {vendor.coverUrl && <img src={vendor.coverUrl} alt={`${name} cover`} className="h-full w-full object-cover" />}
+          {vendor.coverUrl && <img src={vendor.coverUrl} alt={`${name} cover`} onError={(e) => { e.currentTarget.style.display = 'none'; }} className="h-full w-full object-cover" />}
           {isOwner && (
             <Button size="sm" variant="secondary" icon={Pencil} className="absolute right-3 top-3" onClick={() => setEditorOpen(true)}>
               Edit storefront

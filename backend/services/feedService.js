@@ -6,6 +6,8 @@
  * Vendor contact details (phone, e-mail, business registration number) are never returned.
  * Pagination is keyset-based on (createdAt, _id): stable while new posts arrive, cheap at any depth.
  */
+const fs = require('fs');
+const path = require('path');
 const mongoose = require('mongoose');
 const { User, Post, Order } = require('../models');
 const ApiError = require('../utils/ApiError');
@@ -13,6 +15,8 @@ const { ROLES, POSTS, POST_TYPES, ORDER_STATUS } = require('../config/constants'
 const { assertObjectId, idEquals } = require('../utils/helpers');
 const { filterContactInfo } = require('../utils/contactFilter');
 const { isUploadedFileUrl } = require('../utils/uploadUrl');
+const StoredUpload = require('../models/StoredUpload');
+const { config } = require('../config/env');
 
 const VENDOR_CARD_FIELDS = 'name companyName trustScore ratingCount skillBadges capabilities storefront.coverUrl';
 
@@ -64,7 +68,25 @@ async function paginate(filter, { cursor, limit }) {
     .lean();
   const hasMore = rows.length > size;
   const items = hasMore ? rows.slice(0, size) : rows;
+  await markMissingImages(items);
   return { items, nextCursor: hasMore ? encodeCursor(items[items.length - 1]) : null };
+}
+
+/**
+ * Photos uploaded before uploads were copied into MongoDB (Nov 2026) lived only on the server's disk, which
+ * the host wipes on restart. Marks each post's photos that exist neither in StoredUpload nor on disk, so the
+ * app can show a placeholder and ask the vendor to repost. One query per page of posts.
+ */
+async function markMissingImages(posts) {
+  const nameOf = (url) => String(url).split('/').pop();
+  const names = [...new Set(posts.flatMap((p) => (p.images || []).map(nameOf)))];
+  if (!names.length) return posts;
+  const stored = new Set(await StoredUpload.find({ filename: { $in: names } }).distinct('filename'));
+  const onDisk = (name) => fs.existsSync(path.join(config.uploadDir, 'logos', path.basename(name)));
+  posts.forEach((p) => {
+    p.missingImages = (p.images || []).filter((url) => !stored.has(nameOf(url)) && !onDisk(nameOf(url)));
+  });
+  return posts;
 }
 
 // ───────────────────────────── Views ─────────────────────────────
@@ -102,6 +124,8 @@ function postView(post, viewer) {
     status: post.status,
     createdAt: post.createdAt,
     vendor: populated ? vendorCard(post.vendorId) : { _id: String(vendorId) },
+    // Photos that were lost before uploads were kept in the database (see markMissingImages).
+    missingImages: post.missingImages || [],
   };
   if (viewer && (viewer.role === ROLES.ADMIN || idEquals(viewer._id, vendorId))) view.contactFlags = post.contactFlags || [];
   return view;
@@ -134,6 +158,7 @@ async function getPost(viewer, postId) {
   const isOwnerOrAdmin = viewer.role === ROLES.ADMIN || (vendor && idEquals(viewer._id, vendor._id));
   const visible = post && vendor && (isOwnerOrAdmin || (post.status === 'ACTIVE' && isPrequalified(vendor)));
   if (!visible) throw ApiError.notFound('Post not found');
+  await markMissingImages([post]);
   return postView(post, viewer);
 }
 
@@ -232,7 +257,9 @@ async function createPost(vendor, body) {
   const post = new Post({ ...postInput(body), vendorId: vendor._id });
   await post.save(); // pre-validate hook masks contact details before the document is written
   await post.populate('vendorId', VENDOR_CARD_FIELDS);
-  return { post: postView(post.toObject(), vendor), blocked: post.contactFlags };
+  const view = post.toObject();
+  await markMissingImages([view]);
+  return { post: postView(view, vendor), blocked: post.contactFlags };
 }
 
 /** DELETE /api/posts/:id - the vendor (or an admin) archives a post; it leaves the feed and storefront. */
@@ -278,6 +305,7 @@ module.exports = {
   archivePost,
   updateStorefront,
   postView,
+  markMissingImages,
   encodeCursor,
   decodeCursor,
   isPrequalified,

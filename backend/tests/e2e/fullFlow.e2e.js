@@ -757,6 +757,11 @@ test('phase 5: vendor posts are filtered and validated, the feed paginates, Dire
   assert.equal(unverified.status, 403);
   assert.equal(unverified.body.code, 'PERA_QUALIFICATION_LOCK', 'unverified vendors cannot post');
 
+  // These test photos were never uploaded, like photos lost before uploads were kept in MongoDB:
+  // they are flagged so the app shows a placeholder and asks the vendor to repost.
+  const lostPhotos = (await ok('GET', '/posts', buyer)).items;
+  lostPhotos.forEach((p) => assert.deepEqual(p.missingImages, p.images, 'photos that exist nowhere are flagged'));
+
   const noChart = await api('POST', '/posts', S.v1.token, { ...premium, sizeChart: [], fabricSpecs: undefined });
   assert.equal(noChart.status, 400);
   assert.ok(noChart.body.details.some((d) => /size chart/.test(d)) && noChart.body.details.some((d) => /fabric specs/.test(d)), JSON.stringify(noChart.body));
@@ -1120,6 +1125,15 @@ test('uploads: images are kept in the database, served after the disk copy is lo
   assert.deepEqual(Buffer.from(await restored.arrayBuffer()), png);
   await new Promise((r) => setTimeout(r, 200));
   assert.ok(await fsp.stat(path.join(config.uploadDir, 'logos', filename)), 'disk cache restored');
+
+  // A post whose photo is kept in MongoDB is not flagged as missing, even after the disk copy is gone.
+  await fsp.unlink(path.join(config.uploadDir, 'logos', filename)).catch(() => {});
+  const { User: Users } = require('../../models');
+  const postUser = await Users.findOne({ email: 'uploads@e2e.test' });
+  const kept = filePath;
+  const { markMissingImages } = require('../../services/feedService');
+  const [checked] = await markMissingImages([{ images: [kept, `/uploads/logos/${postUser._id}-1731480000000-deadbeef.png`] }]);
+  assert.deepEqual(checked.missingImages, [`/uploads/logos/${postUser._id}-1731480000000-deadbeef.png`], 'only the photo stored nowhere is missing');
 
   // Unknown or malformed names are a plain 404 (still with CORS, so the 3D view can report it cleanly).
   const missing = await get('/uploads/logos/0123456789abcdef01234567-1731480000000-deadbeef.png');

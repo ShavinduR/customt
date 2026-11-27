@@ -1,17 +1,38 @@
 import { memo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, ChevronLeft, ChevronRight, Ruler, ShieldCheck, Store, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowRight, ChevronLeft, ChevronRight, ImageOff, Ruler, ShieldCheck, Store, Trash2 } from 'lucide-react';
 import { Badge, Button, ButtonLink, TrustStars, cx } from '../ui';
 import { formatLKR, formatNumber, formatRelative, initials } from '../../utils/format';
 import { POST_TYPE_META, postCta } from '../../utils/posts';
 
-function Gallery({ images, title }) {
+/**
+ * Photo carousel. A photo that can't be shown (lost on the server, or failing to load) becomes a neutral
+ * placeholder instead of the browser's broken-image alt text.
+ */
+function Gallery({ images, title, missing = [] }) {
   const [index, setIndex] = useState(0);
+  const [failed, setFailed] = useState(() => new Set());
   const count = images.length;
   const go = (delta) => setIndex((i) => (i + delta + count) % count);
+  const src = images[index];
+  const unavailable = !src || missing.includes(src) || failed.has(src);
   return (
     <div className="relative aspect-[4/3] overflow-hidden bg-slate-100">
-      <img src={images[index]} alt={`${title} (photo ${index + 1} of ${count})`} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+      {unavailable ? (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-slate-100 to-slate-200 text-slate-400" role="img" aria-label={`${title}: photo ${index + 1} of ${count} is not available`}>
+          <ImageOff className="h-10 w-10" />
+          <span className="text-sm font-medium">Photo not available</span>
+        </div>
+      ) : (
+        <img
+          src={src}
+          alt={`${title} (photo ${index + 1} of ${count})`}
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailed((prev) => new Set(prev).add(src))}
+          className="h-full w-full object-cover"
+        />
+      )}
       {count > 1 && (
         <>
           <button type="button" onClick={() => go(-1)} aria-label="Previous photo" className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-white/85 p-1.5 text-slate-700 shadow hover:bg-white">
@@ -74,6 +95,8 @@ function PostCard({ post, viewerRole, showVendor = true, onRemove }) {
   const [showChart, setShowChart] = useState(false);
   const meta = POST_TYPE_META[post.postType];
   const cta = postCta(post, viewerRole);
+  // The remove button is only offered to the post's vendor and to admins.
+  const canManage = Boolean(onRemove);
   const vendor = post.vendor || {};
   const longText = (post.postDescription || '').length > 180;
 
@@ -98,7 +121,7 @@ function PostCard({ post, viewerRole, showVendor = true, onRemove }) {
         </header>
       )}
 
-      <Gallery images={post.images} title={post.title} />
+      <Gallery images={post.images} title={post.title} missing={post.missingImages} />
 
       <div className="flex flex-1 flex-col gap-3 p-4">
         {!showVendor && (
@@ -177,6 +200,13 @@ function PostCard({ post, viewerRole, showVendor = true, onRemove }) {
           {cta.kind === 'direct' && (
             <p className="flex items-center gap-1.5 text-[11px] text-slate-500">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" /> Quoted, paid and released through CustomT escrow
+            </p>
+          )}
+          {canManage && post.missingImages?.length > 0 && (
+            <p className="flex gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800 ring-1 ring-inset ring-amber-200">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              {post.missingImages.length === post.images.length ? 'The photos of this post' : `${post.missingImages.length} of ${post.images.length} photos`} were lost in an
+              earlier server update. Buyers see a placeholder. Remove this post and publish it again with the photos.
             </p>
           )}
           {post.contactFlags?.length > 0 && (
