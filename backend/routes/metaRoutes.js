@@ -37,8 +37,8 @@ router.get('/catalog', (_req, res) => {
     deliveryEstimation: C.DELIVERY_ESTIMATION,
     auction: {
       durationMinutes: config.auctionDurationMinutes,
-      softCloseWindowMs: C.AUCTION.SOFT_CLOSE_WINDOW_MS,
-      softCloseExtensionMs: C.AUCTION.SOFT_CLOSE_EXTENSION_MS,
+      softCloseWindowMs: config.softCloseWindowMs,
+      softCloseExtensionMs: config.softCloseExtensionMs,
       weights: C.AUCTION.WEIGHTS,
       priceCvThreshold: C.AUCTION.PRICE_CV_THRESHOLD,
       maxLeadTimeDays: C.AUCTION.MAX_LEAD_TIME_DAYS,

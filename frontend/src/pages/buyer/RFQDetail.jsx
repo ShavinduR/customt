@@ -10,7 +10,7 @@ import HybridLeaderboard, { BEST_MATCH_HELP, SORTS } from '../../components/auct
 import PriceDiagnosticAlert from '../../components/auction/PriceDiagnosticAlert';
 import SpecSummary from '../../components/auction/SpecSummary';
 import { Alert, Badge, Button, Card, CardHeader, Countdown, EmptyState, ErrorList, Field, PageHeader, PageLoader, StatusBadge, Textarea, TrustStars, Modal } from '../../components/ui';
-import { formatDate, formatLKR } from '../../utils/format';
+import { formatDate, formatDuration, formatLKR } from '../../utils/format';
 
 function Stat({ icon: Icon, label, children }) {
   return (
@@ -320,7 +320,7 @@ export default function RFQDetail() {
               <br />+ (minLeadTime / leadTime) × 0.20
             </p>
             <p className="mt-2 text-xs text-slate-500">
-              {BEST_MATCH_HELP} The other tabs only re-order the list; the rank # always comes from this score. Rankings update with every new or revised bid. A bid placed in the final 2 minutes extends the auction by 5 minutes (soft-close).
+              {BEST_MATCH_HELP} The other tabs only re-order the list; the rank # always comes from this score. Rankings update with every new or revised bid. A bid placed in the final {formatDuration(softCloseMs)} extends the auction by {formatDuration(catalog?.auction?.softCloseExtensionMs ?? 300000)} (soft-close).
             </p>
           </Card>
         </div>

@@ -5,7 +5,7 @@ const { User, RFQ, Bid, Order } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { config } = require('../config/env');
 const { ROLES, RFQ_STATUS, BID_STATUS, AUCTION, VENDOR_STATUS } = require('../config/constants');
-const { generateCode, roundMoney, idEquals, assertObjectId } = require('../utils/helpers');
+const { generateCode, roundMoney, idEquals, assertObjectId, formatDurationMs } = require('../utils/helpers');
 const { buildDesignSpecs, calculateExpectedDeliveryDays } = require('../utils/rfqCalculator');
 const { scoreBids, computePriceDiagnostic } = require('./scoringEngine');
 const { auctionMutex } = require('../utils/keyedMutex');
@@ -380,6 +380,15 @@ async function cancelRfq(buyer, rfqId, reason) {
   });
 }
 
+/**
+ * Soft-close rule: a bid received within `windowMs` of the close extends the close by `extensionMs`.
+ * Defaults come from config (SOFT_CLOSE_WINDOW_MS / SOFT_CLOSE_EXTENSION_MS, falling back to 2 / 5 minutes).
+ * Returns the new close time in ms, or null when the bid is outside the window.
+ */
+function softCloseExtension(expiresAtMs, nowMs, { windowMs = config.softCloseWindowMs, extensionMs = config.softCloseExtensionMs } = {}) {
+  return expiresAtMs - nowMs <= windowMs ? expiresAtMs + extensionMs : null;
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // Module 2 - Bidding, scoring, soft-close, broadcasting
 // ───────────────────────────────────────────────────────────────────────────
@@ -555,10 +564,11 @@ async function placeBid(vendorId, rfqId, input) {
       });
     }
 
-    // Soft-close: activity in the final 2 minutes extends the auction by 5 minutes.
+    // Soft-close: activity in the final window (default 2 minutes) extends the auction (default 5 minutes).
     let extended = false;
-    if (rfq.expiresAt.getTime() - now <= AUCTION.SOFT_CLOSE_WINDOW_MS) {
-      rfq.expiresAt = new Date(rfq.expiresAt.getTime() + AUCTION.SOFT_CLOSE_EXTENSION_MS);
+    const extendedTo = softCloseExtension(rfq.expiresAt.getTime(), now);
+    if (extendedTo !== null) {
+      rfq.expiresAt = new Date(extendedTo);
       rfq.extensionCount += 1;
       extended = true;
     }
@@ -571,8 +581,8 @@ async function placeBid(vendorId, rfqId, input) {
         rfqId: String(rfq._id),
         expiresAt: rfq.expiresAt,
         extensionCount: rfq.extensionCount,
-        extendedByMs: AUCTION.SOFT_CLOSE_EXTENSION_MS,
-        message: 'Late bid received — auction extended by 5 minutes (soft-close).',
+        extendedByMs: config.softCloseExtensionMs,
+        message: `Late bid received — auction extended by ${formatDurationMs(config.softCloseExtensionMs)} (soft-close).`,
       };
       realtime.emitToRfqRoom(rfq._id, 'auction:extended', extensionPayload);
       realtime.emitToUser(rfq.buyerId, 'auction:extended', extensionPayload);
@@ -664,6 +674,7 @@ module.exports = {
   createRfq,
   cancelRfq,
   placeBid,
+  softCloseExtension,
   recomputeRankings,
   broadcastAuctionState,
   closeExpiredAuctions,

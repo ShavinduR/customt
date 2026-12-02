@@ -6,7 +6,7 @@ import { useCatalog } from '../../context/CatalogContext';
 import { useAuth } from '../../context/AuthContext';
 import RankDisplay from './RankDisplay';
 import { Alert, Button, Countdown, ErrorList, Field, Input, Modal, Textarea, TrustStars, cx } from '../ui';
-import { formatLKR } from '../../utils/format';
+import { formatDuration, formatLKR } from '../../utils/format';
 
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
@@ -104,7 +104,8 @@ export default function BidModal({ open, onClose, rfq, myBid, rank, totalBids, o
           </dl>
           {result.extended && (
             <Alert tone="warning" icon={Hourglass}>
-              Your bid landed in the final 2 minutes, so the auction was extended by 5 minutes (soft-close).
+              Your bid landed in the final {formatDuration(catalog?.auction?.softCloseWindowMs ?? 120000)}, so the auction was extended by{' '}
+              {formatDuration(catalog?.auction?.softCloseExtensionMs ?? 300000)} (soft-close).
             </Alert>
           )}
         </div>
