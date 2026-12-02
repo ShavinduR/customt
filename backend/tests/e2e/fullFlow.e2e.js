@@ -1025,6 +1025,16 @@ test('KYB: buyer-only sign-up, private document upload, admin review with change
   const mine = (await ok('GET', '/kyb/application', token)).application;
   assert.equal(mine.documents.find((d) => d.type === 'UTILITY_BILL').review.reason, 'The address on the bill is not readable');
   await upload(token, 'UTILITY_BILL', await png('#556677'), { issuedOn: isoDaysAgo(5) });
+
+  // Audit H1: an account with open buyer RFQs/orders can't become a vendor (it would lose access to them).
+  const openRfq = (await ok('POST', '/rfqs', token, { title: 'Applicant team tees', designSpecs: SPECS })).rfq;
+  const blockedSubmit = await api('POST', '/kyb/application/submit', token, { consent: true });
+  assert.equal(blockedSubmit.status, 409);
+  assert.equal(blockedSubmit.body.code, 'KYB_OPEN_BUYER_ACTIVITY');
+  assert.ok(blockedSubmit.body.details.some((d) => d.includes(openRfq.rfqCode)), JSON.stringify(blockedSubmit.body));
+  const mineOpen = await ok('GET', '/kyb/application', token);
+  assert.deepEqual(mineOpen.openBuyerActivity.rfqs.map((r) => r.code), [openRfq.rfqCode], 'the wizard can list what to finish first');
+  await ok('POST', `/rfqs/${openRfq._id}/cancel`, token, { reason: 'Becoming a vendor' });
   assert.equal((await ok('POST', '/kyb/application/submit', token, { consent: true })).application.submissionCount, 2);
 
   // Approve: accept every document, then decide. The role changes only here.
@@ -1033,6 +1043,15 @@ test('KYB: buyer-only sign-up, private document upload, admin review with change
     // eslint-disable-next-line no-await-in-loop
     await ok('POST', `/admin/vendor-applications/${draft._id}/documents/${d._id}/review`, S.admin, { status: 'ACCEPTED' });
   }
+  // Launched after submitting: the admin sees it and approval is refused until it is finished or cancelled.
+  const lateRfq = (await ok('POST', '/rfqs', token, { title: 'Late applicant order', designSpecs: SPECS })).rfq;
+  const review = (await ok('GET', `/admin/vendor-applications/${draft._id}`, S.admin)).application;
+  assert.equal(review.openBuyerActivity.rfqs.length, 1);
+  const blockedApproval = await api('POST', `/admin/vendor-applications/${draft._id}/decision`, S.admin, { outcome: 'APPROVED', notes: 'Verified' });
+  assert.equal(blockedApproval.status, 409);
+  assert.equal(blockedApproval.body.code, 'KYB_OPEN_BUYER_ACTIVITY');
+  assert.equal((await User.findById(userId)).role, 'buyer', 'still a buyer');
+  await ok('POST', `/rfqs/${lateRfq._id}/cancel`, token, {});
   const approved = (await ok('POST', `/admin/vendor-applications/${draft._id}/decision`, S.admin, { outcome: 'APPROVED', notes: 'Verified' })).application;
   assert.equal(approved.status, 'APPROVED');
   const twice = await api('POST', `/admin/vendor-applications/${draft._id}/decision`, S.admin, { outcome: 'REJECTED', notes: 'Too late now' });
