@@ -42,15 +42,37 @@ http.interceptors.request.use((config) => {
   return config;
 });
 
+/**
+ * Errors worth retrying: no answer at all (network error, timeout) or a gateway error. The API runs on a
+ * free host that sleeps when idle; the first requests after a pause fail like this while it wakes up.
+ */
+export function isRetryableError(error) {
+  const status = error?.response?.status ?? error?.status;
+  return status === undefined || status === null || status === 502 || status === 503 || status === 504;
+}
+
+const RETRY_DELAYS_MS = [2000, 5000];
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 http.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
+    // Reads (GET) are safe to repeat: retry them twice while the server wakes up. Writes are never repeated.
+    const cfg = error.config;
+    if (cfg && cfg.retry !== false && (cfg.method || 'get').toLowerCase() === 'get' && isRetryableError(error)) {
+      cfg.retryCount = (cfg.retryCount || 0) + 1;
+      if (cfg.retryCount <= RETRY_DELAYS_MS.length) {
+        await wait(RETRY_DELAYS_MS[cfg.retryCount - 1]);
+        return http(cfg);
+      }
+    }
     const status = error.response?.status;
     const data = error.response?.data || {};
     let message = data.message;
     if (!message) {
-      if (error.code === 'ECONNABORTED') message = 'The request timed out. Please try again.';
-      else if (error.message === 'Network Error') message = 'Cannot reach the CustomT server. Check your connection.';
+      if (error.code === 'ECONNABORTED') message = 'The server is taking a while to answer (it may be waking up). Please try again in a moment.';
+      else if (error.message === 'Network Error') message = 'Cannot reach the CustomT server. Check your connection, or try again in a moment.';
+      else if ([502, 503, 504].includes(status)) message = 'The CustomT server is starting up. Please try again in a moment.';
       else message = 'Something went wrong. Please try again.';
     }
     const normalized = new Error(message);
@@ -67,7 +89,7 @@ const unwrap = (promise) => promise.then((res) => res.data);
 export const authApi = {
   register: (payload) => unwrap(http.post('/auth/register', payload, { skipAuthRedirect: true })),
   login: (payload) => unwrap(http.post('/auth/login', payload, { skipAuthRedirect: true })),
-  me: () => unwrap(http.get('/auth/me')),
+  me: (options) => unwrap(http.get('/auth/me', options)),
   updateMe: (payload) => unwrap(http.patch('/auth/me', payload)),
   changePassword: (payload) => unwrap(http.patch('/auth/me/password', payload)),
   forgotPassword: (email) => unwrap(http.post('/auth/forgot-password', { email }, { skipAuthRedirect: true })),

@@ -5,7 +5,6 @@ import { SocketProvider } from './context/SocketContext';
 import { CatalogProvider } from './context/CatalogContext';
 import ProtectedRoute, { GuestRoute } from './components/layout/ProtectedRoute';
 import AppLayout from './components/layout/AppLayout';
-import { PageLoader } from './components/ui';
 import Landing from './pages/Landing';
 import Login from './pages/auth/Login';
 import Register from './pages/auth/Register';
@@ -43,10 +42,11 @@ import GlobalFeed from './pages/feed/GlobalFeed';
 import SellOnCustomT from './pages/buyer/SellOnCustomT';
 import KybApplications from './pages/admin/KybApplications';
 import VendorStorefront from './pages/feed/VendorStorefront';
+import SessionRestore from './components/layout/SessionRestore';
 
 function HomeRoute() {
   const { user, initialising } = useAuth();
-  if (initialising) return <PageLoader />;
+  if (initialising) return <SessionRestore />;
   return user ? <Navigate to={roleHome(user.role)} replace /> : <Landing />;
 }
 
