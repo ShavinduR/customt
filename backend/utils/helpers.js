@@ -65,6 +65,17 @@ function escapeRegex(text) {
   return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** 300000 -> "5 minutes", 90000 -> "1.5 minutes", 30000 -> "30 seconds" (for user-facing messages). */
+function formatDurationMs(ms) {
+  const n = Number(ms) || 0;
+  if (n < 60000) {
+    const s = Math.round(n / 100) / 10;
+    return `${s} second${s === 1 ? '' : 's'}`;
+  }
+  const m = Math.round((n / 60000) * 10) / 10;
+  return `${m} minute${m === 1 ? '' : 's'}`;
+}
+
 function idEquals(a, b) {
   if (!a || !b) return false;
   const left = a._id ? a._id : a;
@@ -83,4 +94,5 @@ module.exports = {
   pick,
   escapeRegex,
   idEquals,
+  formatDurationMs,
 };

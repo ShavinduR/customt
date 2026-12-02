@@ -34,6 +34,17 @@ export function formatRelative(value) {
   return 'just now';
 }
 
+/** 300000 -> "5 minutes", 30000 -> "30 seconds" (soft-close settings come from the server catalog). */
+export function formatDuration(ms) {
+  const n = Number(ms) || 0;
+  if (n < 60000) {
+    const s = Math.round(n / 100) / 10;
+    return `${s} second${s === 1 ? '' : 's'}`;
+  }
+  const m = Math.round((n / 60000) * 10) / 10;
+  return `${m} minute${m === 1 ? '' : 's'}`;
+}
+
 /** 3725000 -> "01:02:05"; adds days when needed: "1d 02:00:00" */
 export function formatCountdown(ms) {
   const total = Math.max(0, Math.floor(ms / 1000));

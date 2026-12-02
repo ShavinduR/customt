@@ -14,12 +14,46 @@ function assertRequiredEnv() {
     );
     process.exit(1);
   }
+  if (softClose.errors.length) {
+    // eslint-disable-next-line no-console
+    console.error(`[config] ${softClose.errors.join('; ')}`);
+    process.exit(1);
+  }
   if (process.env.NODE_ENV === 'production' && process.env.JWT_SECRET.length < 32) {
     // eslint-disable-next-line no-console
     console.error('[config] JWT_SECRET must be at least 32 characters in production.');
     process.exit(1);
   }
 }
+
+const { AUCTION } = require('./constants');
+
+/**
+ * Soft-close timing (experiment / staging setting). Defaults are the research defaults in
+ * config/constants.js (2-minute window, 5-minute extension). Values are whole milliseconds > 0;
+ * an extension longer than the window is allowed. Invalid values are reported by assertRequiredEnv
+ * (the server refuses to start) and the defaults are used meanwhile.
+ */
+function readSoftClose(env = process.env) {
+  const errors = [];
+  const read = (name, fallback) => {
+    const raw = env[name];
+    if (raw === undefined || String(raw).trim() === '') return fallback;
+    const text = String(raw).trim();
+    const value = Number(text);
+    if (!/^\d+$/.test(text) || !Number.isSafeInteger(value) || value <= 0) {
+      errors.push(`${name} must be a positive whole number of milliseconds (got "${raw}")`);
+      return fallback;
+    }
+    return value;
+  };
+  return {
+    windowMs: read('SOFT_CLOSE_WINDOW_MS', AUCTION.SOFT_CLOSE_WINDOW_MS),
+    extensionMs: read('SOFT_CLOSE_EXTENSION_MS', AUCTION.SOFT_CLOSE_EXTENSION_MS),
+    errors,
+  };
+}
+const softClose = readSoftClose();
 
 const toInt = (value, fallback) => {
   const parsed = Number.parseInt(value, 10);
@@ -45,6 +79,9 @@ const config = {
     .filter(Boolean),
   publicApiUrl: (process.env.PUBLIC_API_URL || '').replace(/\/+$/, ''),
   auctionDurationMinutes: toInt(process.env.AUCTION_DURATION_MINUTES, 24 * 60),
+  // Soft-close: a bid in the last softCloseWindowMs extends the auction by softCloseExtensionMs.
+  softCloseWindowMs: softClose.windowMs,
+  softCloseExtensionMs: softClose.extensionMs,
   auctionSchedulerIntervalMs: toInt(process.env.AUCTION_SCHEDULER_INTERVAL_MS, 10000),
   allowBidPriceIncrease: String(process.env.ALLOW_BID_PRICE_INCREASE).toLowerCase() === 'true',
   mockGatewayLatencyMs: toInt(process.env.MOCK_GATEWAY_LATENCY_MS, 800),
@@ -72,4 +109,4 @@ const config = {
   },
 };
 
-module.exports = { config, assertRequiredEnv };
+module.exports = { config, assertRequiredEnv, readSoftClose };

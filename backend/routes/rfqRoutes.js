@@ -4,7 +4,8 @@ const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const { protect, authorize, requirePrequalifiedVendor } = require('../middleware/auth');
 const { ROLES, RFQ_STATUS } = require('../config/constants');
-const { parsePagination, escapeRegex } = require('../utils/helpers');
+const { parsePagination, escapeRegex, formatDurationMs } = require('../utils/helpers');
+const { config } = require('../config/env');
 const auctionService = require('../services/auctionService');
 const orderService = require('../services/orderService');
 const { CPAPO_MESSAGE } = require('../models/RFQ');
@@ -122,7 +123,7 @@ router.post(
     res.status(result.isRevision ? 200 : 201).json({
       success: true,
       message: result.extended
-        ? `Bid recorded. ${result.rankLabel}. Soft-close triggered: auction extended by 5 minutes.`
+        ? `Bid recorded. ${result.rankLabel}. Soft-close triggered: auction extended by ${formatDurationMs(config.softCloseExtensionMs)}.`
         : `Bid recorded. ${result.rankLabel}.`,
       ...result,
     });

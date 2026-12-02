@@ -371,7 +371,7 @@ export function Countdown({ expiresAt, softCloseMs = 120000, compact = false }) 
         compact ? 'text-sm' : 'px-3 py-1.5 text-lg',
         ended ? 'text-slate-400' : urgent ? (compact ? 'text-red-600' : 'animate-pulse bg-red-50 text-red-600') : compact ? 'text-slate-800' : 'bg-slate-100 text-slate-800'
       )}
-      title={urgent ? 'Soft-close window: any new bid extends the auction by 5 minutes' : undefined}
+      title={urgent ? 'Soft-close window: any new bid now extends the auction' : undefined}
     >
       {ended ? 'Ended' : formatCountdown(remaining)}
     </span>
