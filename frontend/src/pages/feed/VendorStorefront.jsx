@@ -7,6 +7,7 @@ import { useToast } from '../../context/ToastContext';
 import useCursorFeed from '../../hooks/useCursorFeed';
 import PostCard from '../../components/feed/PostCard';
 import PostComposer from '../../components/feed/PostComposer';
+import ReplacePhotosModal from '../../components/feed/ReplacePhotosModal';
 import { Alert, Badge, Button, ButtonLink, Card, EmptyState, ErrorList, Field, Modal, PageLoader, Spinner, Tabs, Textarea, TrustStars } from '../../components/ui';
 import { formatDate, formatNumber, initials } from '../../utils/format';
 import { POST_TYPES, POST_TYPE_META, configuratorLink } from '../../utils/posts';
@@ -84,7 +85,7 @@ function StorefrontEditor({ open, onClose, vendor, onSaved }) {
         <div>
           <p className="mb-2 text-sm font-medium text-slate-700">Cover photo</p>
           <div className="relative h-32 overflow-hidden rounded-xl bg-gradient-to-r from-brand-600 to-violet-500">
-            {coverUrl && <img src={coverUrl} alt="" className="h-full w-full object-cover" />}
+            {coverUrl && <img src={coverUrl} alt="" onError={(e) => { e.currentTarget.style.display = 'none'; }} className="h-full w-full object-cover" />}
             <div className="absolute bottom-2 right-2 flex gap-2">
               {coverUrl && (
                 <Button size="sm" variant="secondary" onClick={() => setCoverUrl('')}>
@@ -121,6 +122,7 @@ export default function VendorStorefront() {
   const tab = POST_TYPES.includes(tabParam) ? tabParam : 'PREMIUM_CATALOG';
   const [profile, setProfile] = useState(null);
   const [composerOpen, setComposerOpen] = useState(false);
+  const [replacing, setReplacing] = useState(null);
   const [editorOpen, setEditorOpen] = useState(false);
 
   const feed = useCursorFeed((cursor) => storefrontApi.get(id, { type: tab, cursor, limit: 9 }), [id, tab]);
@@ -146,6 +148,13 @@ export default function VendorStorefront() {
     }
   };
 
+  // Photos replaced in place: the card updates (and buyers can see the post again).
+  const onPhotosReplaced = (post) => {
+    const wasLost = feed.items.find((p) => p._id === post._id)?.photosLost;
+    feed.setItems((items) => items.map((p) => (p._id === post._id ? post : p)));
+    if (wasLost) setProfile((p) => (p ? { ...p, lostPhotoPosts: Math.max(0, (p.lostPhotoPosts || 1) - 1) } : p));
+  };
+
   const onCreated = (post) => {
     setProfile((p) => (p ? { ...p, tabs: { ...p.tabs, [post.postType]: (p.tabs[post.postType] || 0) + 1 } } : p));
     if (post.postType === tab) feed.setItems((items) => [post, ...items]);
@@ -157,14 +166,14 @@ export default function VendorStorefront() {
     return <PageLoader label="Opening storefront…" />;
   }
 
-  const { vendor, tabs, canRequestDirectQuote } = profile;
+  const { vendor, tabs, canRequestDirectQuote, lostPhotoPosts = 0 } = profile;
   const name = vendor.companyName || vendor.name;
 
   return (
     <div>
       <Card className="overflow-hidden">
         <div className="relative h-40 bg-gradient-to-r from-brand-600 via-brand-500 to-violet-500 sm:h-56">
-          {vendor.coverUrl && <img src={vendor.coverUrl} alt={`${name} cover`} className="h-full w-full object-cover" />}
+          {vendor.coverUrl && <img src={vendor.coverUrl} alt={`${name} cover`} onError={(e) => { e.currentTarget.style.display = 'none'; }} className="h-full w-full object-cover" />}
           {isOwner && (
             <Button size="sm" variant="secondary" icon={Pencil} className="absolute right-3 top-3" onClick={() => setEditorOpen(true)}>
               Edit storefront
@@ -248,6 +257,13 @@ export default function VendorStorefront() {
         </div>
       </Card>
 
+      {isOwner && lostPhotoPosts > 0 && (
+        <Alert tone="warning" className="mt-6" title={`${lostPhotoPosts} post${lostPhotoPosts === 1 ? ' needs' : 's need'} new photos`}>
+          Their photos were lost in an earlier server update, so buyers can’t see {lostPhotoPosts === 1 ? 'it' : 'them'} right now. Open each tab and press <strong>Replace photos</strong> on
+          the post: its details and date stay the same.
+        </Alert>
+      )}
+
       <div className="mt-6">
         <Tabs
           value={tab}
@@ -272,7 +288,14 @@ export default function VendorStorefront() {
         ) : (
           <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
             {feed.items.map((post) => (
-              <PostCard key={post._id} post={post} viewerRole={user?.role} showVendor={false} onRemove={canModerate ? removePost : undefined} />
+              <PostCard
+                key={post._id}
+                post={post}
+                viewerRole={user?.role}
+                showVendor={false}
+                onRemove={canModerate ? removePost : undefined}
+                onReplacePhotos={isOwner ? setReplacing : undefined}
+              />
             ))}
           </div>
         )}
@@ -291,6 +314,7 @@ export default function VendorStorefront() {
       {isOwner && (
         <>
           <PostComposer open={composerOpen} onClose={() => setComposerOpen(false)} onCreated={onCreated} defaultType={tab} />
+          <ReplacePhotosModal post={replacing} onClose={() => setReplacing(null)} onSaved={onPhotosReplaced} />
           <StorefrontEditor
             open={editorOpen}
             onClose={() => setEditorOpen(false)}

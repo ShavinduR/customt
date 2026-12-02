@@ -18,6 +18,7 @@ const realtime = require('./services/realtime');
 const { registerSocketHandlers } = require('./sockets');
 const { startAuctionScheduler, stopAuctionScheduler } = require('./services/auctionService');
 const { startRetentionScheduler, stopRetentionScheduler } = require('./services/kybService');
+const { flagLostPostPhotos } = require('./services/feedService');
 
 const authRoutes = require('./routes/authRoutes');
 const rfqRoutes = require('./routes/rfqRoutes');
@@ -112,6 +113,10 @@ async function start() {
 
   startAuctionScheduler();
   startRetentionScheduler();
+  // Hide posts whose photos were all lost before uploads were kept in MongoDB (runs once, in the background).
+  flagLostPostPhotos()
+    .then((n) => n && console.log(`[feed] ${n} post(s) hidden from buyers until their photos are replaced`)) // eslint-disable-line no-console
+    .catch((err) => console.error('[feed] photo check failed:', err.message)); // eslint-disable-line no-console
 
   let shuttingDown = false;
   const shutdown = async (signal) => {
