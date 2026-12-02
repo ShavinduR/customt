@@ -191,6 +191,11 @@ export default function SellOnCustomT() {
   });
 
   const setApp = (application) => setData((d) => ({ ...d, application }));
+  // Open RFQs / orders that must be finished before this buyer account can become a vendor account (audit H1).
+  const openActivity = [
+    ...(data?.openBuyerActivity?.rfqs || []).map((r) => ({ key: `r${r._id}`, code: r.code, title: r.title, to: `/buyer/rfqs/${r._id}`, status: r.status === 'OPEN' ? 'auction running' : 'choose a bid or cancel' })),
+    ...(data?.openBuyerActivity?.orders || []).map((o) => ({ key: `o${o._id}`, code: o.code, title: o.title, to: `/buyer/orders/${o._id}`, status: o.status.replace(/_/g, ' ').toLowerCase() })),
+  ];
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
   const toggleCap = (c) => setForm((f) => ({ ...f, capabilities: f.capabilities.includes(c) ? f.capabilities.filter((x) => x !== c) : [...f.capabilities, c] }));
 
@@ -494,6 +499,25 @@ export default function SellOnCustomT() {
                   Everything needed is here.
                 </Alert>
               )}
+              {openActivity.length > 0 && (
+                <Alert tone="warning" className="mt-3" title="Finish your open buyer activity first">
+                  <p>
+                    One account has one role. Once you become a vendor you can&apos;t pay, inspect or approve buyer orders, so finish or cancel these
+                    first. You can prepare your documents now and submit when they are done.
+                  </p>
+                  <ul className="mt-2 space-y-1">
+                    {openActivity.map((item) => (
+                      <li key={item.key}>
+                        <Link to={item.to} className="font-semibold underline">
+                          {item.code}
+                        </Link>{' '}
+                        {item.title && <span>· {item.title} </span>}
+                        <span className="text-xs">({item.status})</span>
+                      </li>
+                    ))}
+                  </ul>
+                </Alert>
+              )}
               <label className="mt-4 flex items-start gap-3 text-sm text-slate-700">
                 <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 h-4 w-4 accent-brand-600" />
                 <span>
@@ -503,7 +527,7 @@ export default function SellOnCustomT() {
               </label>
               <ErrorList error={submitError} />
               <div className="mt-4 flex flex-wrap items-center gap-3">
-                <Button size="lg" icon={Send} onClick={submit} loading={submitting} disabled={!consent || app.problems.length > 0}>
+                <Button size="lg" icon={Send} onClick={submit} loading={submitting} disabled={!consent || app.problems.length > 0 || openActivity.length > 0}>
                   {app.status === 'CHANGES_REQUESTED' ? 'Submit again' : 'Submit for review'}
                 </Button>
                 <button type="button" onClick={withdraw} className="text-sm font-medium text-slate-500 underline hover:text-red-600">

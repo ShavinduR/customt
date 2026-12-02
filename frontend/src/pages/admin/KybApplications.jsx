@@ -171,7 +171,11 @@ function ApplicationDetail({ id }) {
   const reviewable = app.status === 'PENDING_APPROVAL';
   const allAccepted = app.documents.length > 0 && app.documents.every((d) => d.review.status === 'ACCEPTED');
   const anyRejected = app.documents.some((d) => d.review.status === 'REJECTED');
-  const setApp = (application) => setData({ application });
+  // Keep the applicant's open buyer activity when a review response (which doesn't carry it) replaces the application.
+  const setApp = (application) => setData((d) => ({ application: { openBuyerActivity: d?.application?.openBuyerActivity, ...application } }));
+  const openRfqs = app.openBuyerActivity?.rfqs || [];
+  const openOrders = app.openBuyerActivity?.orders || [];
+  const hasOpenActivity = openRfqs.length + openOrders.length > 0;
 
   const decide = async (outcome) => {
     const confirmText = {
@@ -280,8 +284,25 @@ function ApplicationDetail({ id }) {
               <Field label="Notes to the applicant" hint="Required when requesting changes without a rejected document, or when rejecting">
                 <Textarea rows={3} maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} />
               </Field>
+              {hasOpenActivity && (
+                <Alert tone="warning" title="Applicant still has open buyer activity">
+                  <p className="text-xs">Approving now would lock them out of these, with money in escrow. They must finish or cancel them first.</p>
+                  <ul className="mt-1 list-disc pl-4 text-xs">
+                    {openRfqs.map((r) => (
+                      <li key={r._id}>
+                        RFQ {r.code} ({r.status.toLowerCase()})
+                      </li>
+                    ))}
+                    {openOrders.map((o) => (
+                      <li key={o._id}>
+                        Order {o.code} ({o.status.replace(/_/g, ' ').toLowerCase()})
+                      </li>
+                    ))}
+                  </ul>
+                </Alert>
+              )}
               <ErrorList error={decisionError} />
-              <Button className="w-full" variant="success" icon={BadgeCheck} loading={deciding === 'APPROVED'} disabled={!allAccepted || app.problems.length > 0} onClick={() => decide('APPROVED')}>
+              <Button className="w-full" variant="success" icon={BadgeCheck} loading={deciding === 'APPROVED'} disabled={!allAccepted || app.problems.length > 0 || hasOpenActivity} onClick={() => decide('APPROVED')}>
                 Approve as vendor
               </Button>
               {!allAccepted && <p className="text-xs text-slate-500">Accept every document to enable approval.</p>}

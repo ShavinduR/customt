@@ -12,9 +12,9 @@
  *  - Documents are inspected (real type, risky PDFs refused, images re-encoded) and stored privately;
  *    every admin view is logged.
  */
-const { User, VendorApplication, KybAccessLog } = require('../models');
+const { User, VendorApplication, KybAccessLog, RFQ, Order } = require('../models');
 const ApiError = require('../utils/ApiError');
-const { ROLES, KYB, PRINT_TYPES, VENDOR_STATUS } = require('../config/constants');
+const { ROLES, KYB, PRINT_TYPES, VENDOR_STATUS, RFQ_STATUS, ORDER_STATUS } = require('../config/constants');
 const { assertObjectId, idEquals } = require('../utils/helpers');
 const { containsContactInfo } = require('../utils/contactFilter');
 const { isValidNic, nicFingerprint, nicLast4 } = require('../utils/nic');
@@ -169,6 +169,44 @@ async function latestApplication(userId) {
 }
 
 /** GET /api/kyb/application: the caller's open application, or their latest one (to show a decision). */
+/**
+ * One account has one role. When a buyer becomes a vendor they can no longer act as the buyer of their own
+ * RFQs and orders (award, pay, view the O2O PIN, approve inspection, dispute), so escrow money would be stuck.
+ * The upgrade therefore waits until the buyer has no open RFQs and no unfinished orders.
+ * Returns what is still open (empty lists = free to upgrade).
+ */
+const OPEN_RFQ_STATUSES = [RFQ_STATUS.OPEN, RFQ_STATUS.CLOSED];
+const OPEN_ORDER_STATUSES = [ORDER_STATUS.PENDING_ESCROW, ORDER_STATUS.IN_PROGRESS, ORDER_STATUS.AWAITING_O2O, ORDER_STATUS.DISPUTED];
+async function openBuyerActivity(userId) {
+  const [rfqs, orders] = await Promise.all([
+    RFQ.find({ buyerId: userId, status: { $in: OPEN_RFQ_STATUSES } }).select('rfqCode title status').sort({ createdAt: -1 }).limit(20).lean(),
+    Order.find({ buyerId: userId, orderStatus: { $in: OPEN_ORDER_STATUSES } }).select('orderCode orderStatus specSnapshot.title').sort({ createdAt: -1 }).limit(20).lean(),
+  ]);
+  return {
+    rfqs: rfqs.map((r) => ({ _id: String(r._id), code: r.rfqCode, title: r.title, status: r.status })),
+    orders: orders.map((o) => ({ _id: String(o._id), code: o.orderCode, title: o.specSnapshot?.title || '', status: o.orderStatus })),
+  };
+}
+
+function openActivityDetails({ rfqs, orders }) {
+  return [
+    ...rfqs.map((r) => `RFQ ${r.code} (${r.status === RFQ_STATUS.OPEN ? 'auction running' : 'waiting for you to choose a bid'})`),
+    ...orders.map((o) => `Order ${o.code} (${o.status.replace(/_/g, ' ').toLowerCase()})`),
+  ];
+}
+
+/** Throws KYB_OPEN_BUYER_ACTIVITY while the account still has open buyer RFQs or orders. */
+async function assertNoOpenBuyerActivity(userId, { forAdmin = false } = {}) {
+  const open = await openBuyerActivity(userId);
+  if (!open.rfqs.length && !open.orders.length) return;
+  throw ApiError.conflict(
+    forAdmin
+      ? 'This applicant still has open buyer RFQs or orders. Approving now would lock them out of those orders and their escrow. Ask them to finish or cancel them first.'
+      : 'Finish or cancel your open RFQs and orders first. A vendor account cannot pay, inspect or approve buyer orders, so they would get stuck.',
+    { code: 'KYB_OPEN_BUYER_ACTIVITY', details: openActivityDetails(open) }
+  );
+}
+
 async function getMyApplication(user) {
   const app = (await findOpenApplication(user._id)) || (await latestApplication(user._id));
   return {
@@ -176,6 +214,8 @@ async function getMyApplication(user) {
     vendorStatus: user.vendorStatus || VENDOR_STATUS.NONE,
     role: user.role,
     canApply: canStartApplication(user),
+    // Open RFQs / orders that must be finished before the account can become a vendor account.
+    openBuyerActivity: user.role === ROLES.BUYER ? await openBuyerActivity(user._id) : { rfqs: [], orders: [] },
     reapplyAfter: user.reapplyAfter || null,
     rules: {
       docTypes: KYB.DOC_TYPES,
@@ -409,6 +449,7 @@ async function submit(user, { consent } = {}) {
   if (brTaken) {
     throw ApiError.conflict('A vendor account with this BR number already exists. Contact support if this is your business.', { code: 'KYB_BR_TAKEN' });
   }
+  await assertNoOpenBuyerActivity(user._id);
 
   const resubmission = app.status === 'CHANGES_REQUESTED';
   transition(app, 'PENDING_APPROVAL', { actor: 'applicant', actorId: user._id, note: resubmission ? 'Resubmitted with changes' : 'Submitted' });
@@ -482,7 +523,9 @@ async function loadForAdmin(applicationId) {
 }
 
 async function adminGet(applicationId) {
-  return adminView(await loadForAdmin(applicationId));
+  const app = await loadForAdmin(applicationId);
+  // Shown in the review screen: approval is refused while the applicant still has open buyer activity.
+  return { ...adminView(app), openBuyerActivity: await openBuyerActivity(app.userId._id || app.userId) };
 }
 
 /** Finds a document that belongs to THIS application (never by document id alone). */
@@ -569,6 +612,8 @@ async function decide(admin, applicationId, { outcome, notes } = {}) {
       throw ApiError.conflict('Accept every document before approving', { code: 'KYB_DOCUMENTS_NOT_ACCEPTED', details: unaccepted.map((d) => KYB.DOC_LABELS[d.type]) });
     }
     if (applicant.role !== ROLES.BUYER || !applicant.isActive) throw ApiError.conflict('Only an active buyer account can be upgraded', { code: 'KYB_APPLICANT_INVALID' });
+    // Checked again here: the applicant may have launched RFQs or accepted bids after submitting.
+    await assertNoOpenBuyerActivity(applicant._id, { forAdmin: true });
     const brTaken = await User.exists({ _id: { $ne: applicant._id }, role: ROLES.VENDOR, businessRegNo: app.business.businessRegNo });
     if (brTaken) throw ApiError.conflict('Another vendor already uses this BR number', { code: 'KYB_BR_TAKEN' });
   }
@@ -672,6 +717,7 @@ function stopRetentionScheduler() {
 }
 
 module.exports = {
+  openBuyerActivity,
   TRANSITIONS,
   transition,
   submissionProblems,
