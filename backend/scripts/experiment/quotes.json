@@ -1,0 +1,23 @@
+{
+  "_comment": "Standardised quotes for scripts/seedBids.js. Prices are LKR totals for the whole order; leadTimeDays must be at least the minimum the platform accepts for the RFQ (half its delivery estimate, rounded up), the script checks this before bidding. These values are PLACEHOLDERS: replace them with the scenario quotes from the experiment protocol before the pilot.",
+  "offsetsSec": [30, 60, 90],
+  "order": ["A", "B", "C"],
+  "scenarios": {
+    "S1": {
+      "description": "Scenario 1 (50 pieces)",
+      "quotes": {
+        "A": { "price": 87500, "leadTimeDays": 12, "notes": "Plastisol inks, sample photo before bulk printing." },
+        "B": { "price": 82500, "leadTimeDays": 16, "notes": "Water-based inks." },
+        "C": { "price": 92000, "leadTimeDays": 9, "notes": "Express production slot available." }
+      }
+    },
+    "S2": {
+      "description": "Scenario 2 (50 pieces)",
+      "quotes": {
+        "A": { "price": 91000, "leadTimeDays": 11, "notes": "Includes individual poly bags." },
+        "B": { "price": 86000, "leadTimeDays": 15, "notes": "Standard packing." },
+        "C": { "price": 95500, "leadTimeDays": 8, "notes": "Express production slot available." }
+      }
+    }
+  }
+}
