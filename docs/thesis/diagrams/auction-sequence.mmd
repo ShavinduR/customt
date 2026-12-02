@@ -1,0 +1,79 @@
+%% Live reverse auction: launch, bidding, soft-close, ranking, privacy and award.
+%% Names are those in backend/services/auctionService.js, backend/services/orderService.js,
+%% backend/sockets/index.js and backend/services/realtime.js (rooms user_<id>, role_<role>, rfq_<rfqId>).
+sequenceDiagram
+    autonumber
+    actor B as Buyer (React SPA)
+    participant API as Express REST API
+    participant SIO as Socket.IO gateway
+    participant AS as auctionService
+    participant MX as auctionMutex (per RFQ)
+    participant DB as MongoDB
+    participant R as Socket.IO rooms
+    actor V as Vendor (React SPA)
+    participant SCH as Auction scheduler
+
+    B->>API: POST /api/rfqs {title, designSpecs}
+    API->>AS: createRfq(buyer, input)
+    AS->>AS: buildDesignSpecs (server-side validation, MOQ 20)
+    AS->>DB: User.find(prequalifiedVendorFilter(printType, totalQuantity))
+    alt no prequalified vendor (PERA event lock)
+        AS-->>API: 422 PERA_EVENT_LOCK
+        API-->>B: RFQ not launched
+    else at least one eligible vendor
+        AS->>DB: RFQ.create(status OPEN, isLocked true, expiresAt = now + AUCTION_DURATION_MINUTES)
+        AS->>R: rfq:new to user_<vendorId> of each eligible vendor, and role_admin
+        API-->>B: 201 RFQ live
+    end
+
+    V->>SIO: rfq:join {rfqId}
+    SIO->>AS: getAuctionSnapshot(rfqId, vendor)
+    AS->>DB: RFQ + own Bid + checkRfqEligibility (participant lock)
+    SIO->>R: join rfq_<rfqId>
+    SIO-->>V: ack {snapshot: own bid and rank only, no leaderboard}
+
+    V->>SIO: bid:place {rfqId, price, leadTimeDays, notes}
+    Note over V,SIO: REST alternative: POST /api/rfqs/:id/bids (requirePrequalifiedVendor)
+    SIO->>AS: placeBid(vendorId, rfqId, input)
+    AS->>MX: run(rfqId, task) - bids on one RFQ never interleave
+    MX->>DB: RFQ.findById + User.findById
+    alt status not OPEN or expiresAt passed
+        MX-->>V: 409 AUCTION_CLOSED
+    else vendor fails PERA qualification or participant lock
+        MX-->>V: 403 PERA_QUALIFICATION_LOCK / PERA_PARTICIPANT_LOCK
+    else leadTimeDays < ceil(expected delivery days x 0.5)
+        MX-->>V: 400 LEAD_TIME_TOO_SHORT
+    else valid bid
+        MX->>DB: Bid upsert on unique (rfqId, vendorId): create, or push revision (no price increase)
+        opt expiresAt - now <= SOFT_CLOSE_WINDOW_MS (default 2 min)
+            MX->>MX: expiresAt += SOFT_CLOSE_EXTENSION_MS (default 5 min), extensionCount + 1
+        end
+        MX->>AS: recomputeRankings(rfq)
+        AS->>AS: scoreBids: 0.5 min price/price + 0.3 trust/max trust + 0.2 min lead/lead, tie-breaks
+        AS->>DB: Bid.bulkWrite(score, rank)
+        AS->>AS: computePriceDiagnostic: highVariance if >= 3 bids and CV > 0.35
+        AS->>DB: rfq.save (bidCount, priceDiagnostic, expiresAt)
+        AS->>R: auction:leaderboard (all bids, scores, vendors) to user_<buyerId> and role_admin ONLY
+        AS->>R: auction:rank (own bid, rank, totalBids) to user_<vendorId> of each bidder
+        AS->>R: auction:activity (bidCount, expiresAt) to rfq_<rfqId>
+        opt soft-close extended
+            AS->>R: auction:extended to rfq_<rfqId>, user_<buyerId>, role_admin
+        end
+        R-->>B: auction:leaderboard
+        R-->>V: auction:rank (never another vendor's price or identity)
+        MX-->>V: ack {rank, totalBids, extended}
+    end
+
+    loop every AUCTION_SCHEDULER_INTERVAL_MS (default 10 s)
+        SCH->>DB: RFQ.find(status OPEN, expiresAt <= now)
+        SCH->>MX: run(rfqId): status CLOSED (with bids) or EXPIRED (no bids)
+        SCH->>R: broadcastAuctionState, auction:ended to rfq room, buyer and admins
+    end
+
+    B->>API: POST /api/rfqs/:id/bids/:bidId/accept
+    API->>MX: acceptBid inside run(rfqId)
+    MX->>DB: self-dealing check (same phone) and vendor still prequalified
+    MX->>DB: Order.create(advanceAmount 30%, finalAmount 70%) and RFQ status AWARDED
+    MX->>DB: settleBidsForAward: winner ACCEPTED, others REJECTED
+    MX->>R: auction:awarded (winner), auction:lost (others), auction:closed (room), order:created (buyer, admins)
+    API-->>B: 201 Order created, fund escrow next

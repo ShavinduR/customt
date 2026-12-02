@@ -108,8 +108,8 @@ Concurrency is handled at two levels:
 
 ### 2.1 Creating a Request for Quotation (RFQ) in the configurator
 
-1. The buyer chooses garment type (crew neck, polo, hoodie), fabric, GSM weight, base colour and print method.
-2. In the artwork editor the buyer adds **text layers** (font, size, colour) and **image layers** to four printable sides: front, back, left sleeve and right sleeve. Each layer is positioned by dragging on the 2D view and can be previewed on the 3D model.
+1. The buyer chooses garment type (crew neck, V-neck, polo, hoodie, short sleeve shirt, long sleeve shirt), fabric, GSM weight, base colour and print method.
+2. In the artwork editor the buyer adds **text layers** (font, size, colour) and **image layers** to five printable sides: front, back, left sleeve, right sleeve and the inside label (printed inside the back neck). Each layer is positioned by dragging on the 2D view and can be previewed on the 3D model.
 3. The buyer fills a size matrix (S–XXL; minimum order quantity 20).
 4. **Delivery time is estimated live:**
    - base days for the print method (screen 7, DTF 5, embroidery 10, sublimation 6);
@@ -165,7 +165,7 @@ Recent performance therefore matters, but a single rating cannot swing a reputat
 - Each vendor sees only their own rank ("Your rank: #2 of 5"), never competitors' prices or identities.
 - The shared auction room broadcasts only the bid count and the timer.
 
-**Soft close.** A bid placed in the final 2 minutes extends the auction by 5 minutes. This removes the advantage of last-second sniping.
+**Soft close.** A bid placed in the final 2 minutes extends the auction by 5 minutes. This removes the advantage of last-second sniping. These are the research defaults; a staging deployment for the evaluation may set `SOFT_CLOSE_WINDOW_MS` and `SOFT_CLOSE_EXTENSION_MS` (see `docs/evaluation/STAGING.md`), and the server refuses to start with an invalid value.
 
 **Price-signal diagnostic.** When there are at least 3 bids and their coefficient of variation exceeds 0.35, the buyer is warned that vendors may have interpreted the specification differently.
 
@@ -186,7 +186,7 @@ CustomT simulates escrow without moving real money between bank accounts. It kee
 | Record | Location | Meaning |
 |---|---|---|
 | Escrow balance | `Order.escrowHeld` | Money currently held by the platform for this order |
-| Escrow ledger | `Order.escrowLedger[]` | Append-only history of every movement: `ESCROW_DEPOSIT`, `ADVANCE_RELEASE`, `FINAL_RELEASE`, `DISPUTE_RELEASE`, `REFUND` |
+| Escrow ledger | `Order.escrowLedger[]` | Append-only history of every movement: `ESCROW_DEPOSIT`, `ADVANCE_RELEASE`, `FINAL_RELEASE`, `DISPUTE_RELEASE`, `REFUND`. Enforced by a schema guard in `models/Order.js`: entries can be added, but a stored entry cannot be changed or removed through `save()`, query updates or replacements |
 | Virtual wallets | `User.walletBalance` | Funds credited to a vendor (payouts) or a buyer (refunds) |
 
 The buyer's card payment is processed by a **mock payment gateway** (`services/mockPaymentGateway.js`). It validates the card (Luhn checksum, expiry, CVV), approves or declines it according to published test card numbers, and returns a transaction reference recorded with the deposit.
@@ -458,6 +458,8 @@ Before matching, it **normalises** the text, defeating common evasions such as f
 - **Specification lock (CPAPO):** a `pre('save')` hook and query hooks on `updateOne`, `updateMany` and `findOneAndUpdate` reject any change to a locked RFQ design.
 - **Post content guard:** feed posts can change only through document saves, which run the contact filter. Query-level updates that touch content are rejected, so the filter cannot be bypassed.
 - **Escrow and KYB decisions:** optimistic concurrency, plus a per-key mutex, plus state checks make every money movement and approval happen exactly once.
+- **Append-only records:** the escrow ledger (`Order.escrowLedger`) accepts only appended entries (pre-save check plus query and replace hooks). KYB access logs reject query updates and deletes.
+- **Escrow conservation:** `utils/ledgerCheck.js` checks that, for every order, deposit = releases + refunds + amount held, and that every wallet equals the ledger entries paid to it. The end-to-end test checks every order of its run, and `scripts/reconcileLedger.js` checks a whole database.
 - **Server-side computation:** prices, escrow amounts, scores and ranks are never accepted from the client.
 - **Input safety:** every value used in a database query is cast or checked against an allow-list, which prevents NoSQL operator injection. Search strings are regex-escaped.
 
@@ -470,9 +472,19 @@ Before matching, it **normalises** the text, defeating common evasions such as f
 
 ### 5.6 Verification
 
-The rules above are covered by automated tests that run on every change in GitHub Actions:
-- **unit tests:** scoring, contact filtering, design validation, NIC handling, file inspection, the KYB state machine, post validation;
-- **an end-to-end suite** against a real MongoDB 7 database, exercising the complete lifecycle: registration, PERA locks, bidding and ranking, escrow funding, both milestones, O2O verification, disputes, chat filtering, password reset, the Global Feed, KYB onboarding and Facebook Login.
+The rules above are covered by automated tests that run on every change in GitHub Actions. There are 70 unit tests, 30 end-to-end tests and 1 browser test; `bash repoMetrics.sh` prints the current figures per file.
+- **Unit tests:** scoring, contact filtering, design validation, NIC handling, file inspection, the KYB state machine, post validation, the buyer comparison leaderboard, escrow conservation for every dispute resolution, the append-only ledger guard, the soft-close settings and the evaluation-script helpers.
+- **An end-to-end suite** against a real MongoDB 7 database, exercising the complete lifecycle:
+  - registration, PERA locks, bidding and ranking;
+  - escrow funding, both milestones, O2O verification and the PIN lockout;
+  - the 30-day pair rating rule, disputes and rank-only privacy over many bids;
+  - chat filtering, password reset, the Global Feed, KYB onboarding and Facebook Login.
+
+  It ends by checking that every order's ledger balances and that every wallet equals the ledger.
+- **A browser smoke test** (Playwright): a buyer signs in, designs a garment and reaches the RFQ preview against the real API.
+- **The evaluation scripts** (`backend/scripts/`) run against a local server: experiment vendors, a 5-vendor load test, standardised bids and ledger reconciliation.
+
+`docs/thesis/SRS.md` maps each requirement to its modules and exact test titles.
 
 ---
 
