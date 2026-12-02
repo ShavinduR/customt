@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { InstallAppButton } from '../context/PwaContext';
 
+import ErrorBoundary from '../components/ErrorBoundary';
+
 const PhotoMockupView = lazy(() => import('../components/configurator/PhotoMockupView'));
 
 /** Hero sample: the photo preview recolours live as the visitor (or the timer) picks a colour. */
@@ -124,9 +126,11 @@ function HeroMockup() {
       <div className="absolute -inset-4 rotate-2 rounded-[2rem] bg-sand" aria-hidden="true" />
       <div className="relative rounded-[1.75rem] border border-[#e4dccb] bg-[radial-gradient(ellipse_at_50%_35%,#fff_0%,#f3eee4_70%,#e9e2d4_100%)] p-5 shadow-[0_18px_40px_-18px_rgba(27,42,65,0.45)]">
         <div className="aspect-[8/9]">
+          <ErrorBoundary variant="panel" label="The shirt preview">
           <Suspense fallback={null}>
             <PhotoMockupView specs={heroSpecs(colour)} face={face} className="h-full w-full" label={`Photo preview: ${colour.name} T-shirt, ${face}`} />
           </Suspense>
+          </ErrorBoundary>
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex gap-1.5" role="radiogroup" aria-label="Shirt colour">
@@ -280,9 +284,11 @@ export default function Landing() {
               {SHOWCASE.map((item, i) => (
                 <figure key={item.label} className={`rounded-2xl border border-[#e4dccb] bg-[#fffdf8] p-2 shadow-sm ${i === 1 ? 'lg:-translate-y-6' : ''}`}>
                   <div className="aspect-[8/9]">
-                    <Suspense fallback={null}>
-                      <PhotoMockupView specs={showcaseSpecs(item)} face="front" className="h-full w-full" label={item.label} />
-                    </Suspense>
+                    <ErrorBoundary variant="panel" label="The preview">
+                      <Suspense fallback={null}>
+                        <PhotoMockupView specs={showcaseSpecs(item)} face="front" className="h-full w-full" label={item.label} />
+                      </Suspense>
+                    </ErrorBoundary>
                   </div>
                   <figcaption className="pb-1 text-center text-xs font-semibold text-[#5d6675]">{item.label}</figcaption>
                 </figure>

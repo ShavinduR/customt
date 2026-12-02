@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import ErrorBoundary from '../ErrorBoundary';
 import { BarChart3, ChevronDown, Compass, Download, FileCheck2, Store, MessagesSquare, Gavel, History, Scale, ShieldCheck, Users, LayoutDashboard, LogOut, Menu, Package, PencilRuler, Radio, Shirt, UserCircle, Wallet, Wifi, WifiOff, X } from 'lucide-react';
 import { useAuth, roleHome } from '../../context/AuthContext';
 import { useSocket } from '../../context/SocketContext';
@@ -183,7 +184,10 @@ export default function AppLayout() {
         )}
       </header>
       <main className={STUDIO_PATHS.has(location.pathname) ? 'px-2 py-3 sm:px-3' : 'mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8'}>
-        <Outlet />
+        {/* A crash in one page shows a friendly card; the menu keeps working and the next page resets it. */}
+        <ErrorBoundary variant="page" resetKey={location.pathname}>
+          <Outlet />
+        </ErrorBoundary>
       </main>
     </div>
   );

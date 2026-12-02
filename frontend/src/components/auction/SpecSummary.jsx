@@ -7,6 +7,8 @@ import { fontFamily, fontWeight, layersOf, printedSides } from '../../utils/desi
 import { useToast } from '../../context/ToastContext';
 import { hasPhotoMockup } from '../../utils/photoMockup';
 
+import ErrorBoundary from '../ErrorBoundary';
+
 const Shirt3DViewer = lazy(() => import('../configurator/Shirt3DViewer'));
 const PhotoMockupView = lazy(() => import('../configurator/PhotoMockupView'));
 
@@ -46,9 +48,11 @@ export default function SpecSummary({ specs, expectedDeliveryDays, isLocked = tr
         {(compact ? ['front'] : ['front', 'back']).map((view) =>
           !compact && photo ? (
             <div key={view} className="aspect-[8/9] rounded-xl bg-gradient-to-b from-slate-50 to-slate-100 p-1">
-              <Suspense fallback={<Spinner className="h-full" />}>
-                <PhotoMockupView specs={specs} face={view} className="h-full w-full" />
-              </Suspense>
+              <ErrorBoundary variant="panel" label="The photo preview">
+                <Suspense fallback={<Spinner className="h-full" />}>
+                  <PhotoMockupView specs={specs} face={view} className="h-full w-full" />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           ) : (
             <div key={view} className="rounded-xl bg-slate-50 p-2">
@@ -147,9 +151,11 @@ export default function SpecSummary({ specs, expectedDeliveryDays, isLocked = tr
           </div>
           <Modal open={open3d} onClose={() => setOpen3d(false)} title="3D preview" subtitle={`${specs.garmentType} · ${specs.color}`} size="lg">
             {open3d && (
-              <Suspense fallback={<Spinner label="Loading 3D viewer…" className="h-[26rem]" />}>
-                <Shirt3DViewer specs={specs} className="overflow-hidden rounded-xl bg-gradient-to-b from-slate-50 to-slate-200" />
-              </Suspense>
+              <ErrorBoundary variant="panel" label="The 3D preview">
+                <Suspense fallback={<Spinner label="Loading 3D viewer…" className="h-[26rem]" />}>
+                  <Shirt3DViewer specs={specs} className="overflow-hidden rounded-xl bg-gradient-to-b from-slate-50 to-slate-200" />
+                </Suspense>
+              </ErrorBoundary>
             )}
           </Modal>
         </>
