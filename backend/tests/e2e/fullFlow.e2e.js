@@ -906,7 +906,11 @@ test('lost post photos: the post is hidden from buyers, the vendor sees why and 
   assert.deepEqual(mixedForBuyer.post.images, [kept]);
 
   // The startup check flags lost posts without a request having seen them.
-  await Post.updateOne({ _id: created._id }, { $set: { images: [lost], photosLost: false } });
+  // (Saved through the model: post content can't be changed with a raw update, see models/Post.js.)
+  const again = await Post.findById(created._id);
+  again.images = [lost];
+  again.photosLost = false;
+  await again.save();
   const { flagLostPostPhotos } = require('../../services/feedService');
   assert.ok((await flagLostPostPhotos()) >= 1);
   assert.equal((await Post.findById(created._id).lean()).photosLost, true);
