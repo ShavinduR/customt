@@ -1,5 +1,5 @@
 %% Deployment of CustomT. Names from backend/server.js, frontend/vercel.json, backend/services/kybStorage.js,
-%% .github/workflows/ci.yml and .github/workflows/android.yml.
+%% .github/workflows/ci.yml, .github/workflows/android.yml and render.yaml (autoDeploy: true).
 flowchart LR
     subgraph Users
         Browser["Web browser<br/>(buyer, vendor, admin)"]
@@ -28,11 +28,13 @@ flowchart LR
         KYB[("KYB documents<br/>no public URL")]
     end
 
-    subgraph GHA["GitHub Actions"]
+    Repo["GitHub repository<br/>ShavinduR/customt"]
+
+    subgraph GHA["GitHub Actions (CI; does not deploy the web app or API)"]
         CI1["Backend: unit + end-to-end (MongoDB 7)<br/>+ evaluation scripts against a local server"]
         CI2["Frontend: production build"]
         CI3["UI smoke: Playwright (Chromium)"]
-        CI4["Android: build APK (android-latest pre-release)"]
+        CI4["Android: build APK, publishes the android-latest pre-release"]
     end
 
     Browser -->|HTTPS| SPA
@@ -46,5 +48,6 @@ flowchart LR
     UPL --> DB
     REST -->|"S3 API (PutObject, GetObject)"| KYB
     REST -.->|"60-second presigned link, admins only"| Browser
-    GHA -.->|on push / pull request| Render
-    GHA -.-> Vercel
+    Repo -.->|"push / pull request: run checks"| GHA
+    Repo -.->|"autoDeploy on push to main (render.yaml)"| Render
+    Repo -.->|"Vercel Git integration: production from main, previews for PRs"| Vercel
