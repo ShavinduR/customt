@@ -1,7 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { authApi, setUnauthorizedHandler, tokenStore } from '../api/client';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { authApi, isRetryableError, setUnauthorizedHandler, tokenStore } from '../api/client';
 
 const AuthContext = createContext(null);
+
+// Restoring a saved session while the API wakes up from sleep (free hosting can take about a minute).
+const RESTORE_DEADLINE_MS = 120 * 1000;
+const RESTORE_DELAYS_MS = [2000, 3000, 5000, 8000, 10000];
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Landing page for each role after login. */
 export function roleHome(role) {
@@ -21,6 +26,10 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(() => tokenStore.get());
   const [initialising, setInitialising] = useState(Boolean(tokenStore.get()));
+  // phase: 'checking' (first try) | 'waking' (server not answering yet, retrying) | 'failed' (gave up, can retry)
+  const [restore, setRestore] = useState({ phase: 'checking', startedAt: Date.now() });
+  const [restoreRun, setRestoreRun] = useState(0);
+  const restoreRunRef = useRef(0);
 
   const logout = useCallback(() => {
     tokenStore.clear();
@@ -33,23 +42,56 @@ export function AuthProvider({ children }) {
     return () => setUnauthorizedHandler(null);
   }, [logout]);
 
+  /**
+   * Restores the saved session. Only a real "no" from the server (401 / 403) signs the user out. While the
+   * server is unreachable or waking up, the token is kept and the request is retried with back-off; after
+   * RESTORE_DEADLINE_MS the user gets a "try again" screen instead of being logged out.
+   */
   useEffect(() => {
-    let cancelled = false;
     if (!token) {
       setInitialising(false);
       return undefined;
     }
-    authApi
-      .me()
-      .then((res) => !cancelled && setUser(res.user))
-      .catch(() => !cancelled && logout())
-      .finally(() => !cancelled && setInitialising(false));
+    if (user) return undefined; // already signed in (login, register, token swap)
+    const run = ++restoreRunRef.current;
+    const live = () => restoreRunRef.current === run;
+    const startedAt = Date.now();
+    setInitialising(true);
+    setRestore({ phase: 'checking', startedAt });
+    (async () => {
+      for (let attempt = 0; live(); attempt += 1) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          const res = await authApi.me({ retry: false });
+          if (!live()) return;
+          setUser(res.user);
+          setInitialising(false);
+          return;
+        } catch (err) {
+          if (!live()) return;
+          if (!isRetryableError(err) && !(err.status >= 500)) {
+            logout(); // 401 expired / 403 suspended: the session really is over
+            setInitialising(false);
+            return;
+          }
+          if (Date.now() - startedAt > RESTORE_DEADLINE_MS) {
+            setRestore({ phase: 'failed', startedAt, error: err.message });
+            return;
+          }
+          setRestore({ phase: 'waking', startedAt, attempt: attempt + 1 });
+          // eslint-disable-next-line no-await-in-loop
+          await sleep(RESTORE_DELAYS_MS[Math.min(attempt, RESTORE_DELAYS_MS.length - 1)]);
+        }
+      }
+    })();
     return () => {
-      cancelled = true;
+      restoreRunRef.current += 1; // stops this run
     };
-    // Only re-validate when the token itself changes.
+    // Re-validate when the token changes, or when the user asks to try again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
+  }, [token, restoreRun]);
+
+  const retryRestore = useCallback(() => setRestoreRun((n) => n + 1), []);
 
   const applySession = useCallback((res) => {
     tokenStore.set(res.token);
@@ -77,8 +119,8 @@ export function AuthProvider({ children }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, token, initialising, isAuthenticated: Boolean(user), login, register, exchangeLoginCode, completeFacebookSignup, logout, refreshUser, setUser, replaceToken }),
-    [user, token, initialising, login, register, exchangeLoginCode, completeFacebookSignup, logout, refreshUser, replaceToken]
+    () => ({ user, token, initialising, restore, retryRestore, isAuthenticated: Boolean(user), login, register, exchangeLoginCode, completeFacebookSignup, logout, refreshUser, setUser, replaceToken }),
+    [user, token, initialising, restore, retryRestore, login, register, exchangeLoginCode, completeFacebookSignup, logout, refreshUser, replaceToken]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
