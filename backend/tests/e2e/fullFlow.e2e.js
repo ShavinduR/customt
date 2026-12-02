@@ -42,6 +42,7 @@ const { start } = require('../../server');
 const { disconnectDB } = require('../../config/db');
 const { User, RFQ, Bid, Order, Message, Post } = require('../../models');
 const StoredUpload = require('../../models/StoredUpload');
+const { assertLedgerBalanced, walletDiscrepancies } = require('../../utils/ledgerCheck');
 
 /** Gives a test photo path a database copy, like a real upload (POST /api/uploads/logo) would. */
 async function storePhoto(photoPath) {
@@ -591,6 +592,111 @@ test('hybrid comparison: the buyer sees every bidder with order history and revi
   assert.equal(vendorView.leaderboard, undefined);
   assert.equal(vendorView.totalOrders, undefined);
   assert.deepEqual(Object.keys(vendorView.myBid).sort(), ['bidId', 'lastSubmittedAt', 'leadTimeDays', 'notes', 'price', 'revisionCount', 'revisions', 'status', 'unitPrice']);
+});
+
+// ── 17c. O2O PIN lockout ────────────────────────────────────────────────────────────────
+/** Launches an RFQ, has `vendor` bid `price`, accepts, pays and produces it up to READY_FOR_INSPECTION. */
+async function orderReadyForInspection(buyerToken, vendor, price, title) {
+  const rfq = (await ok('POST', '/rfqs', buyerToken, { title, designSpecs: SPECS })).rfq;
+  const bid = await ok('POST', `/rfqs/${rfq._id}/bids`, vendor.token, { price, leadTimeDays: 10 });
+  const order = (await ok('POST', `/rfqs/${rfq._id}/bids/${bid.myBid.bidId}/accept`, buyerToken)).order;
+  await ok('POST', `/orders/${order._id}/pay`, buyerToken, CARD_OK);
+  for (const status of ['MATERIAL_SOURCED', 'IN_PRODUCTION', 'READY_FOR_INSPECTION']) {
+    // eslint-disable-next-line no-await-in-loop
+    await ok('PATCH', `/orders/${order._id}/production`, vendor.token, { status });
+  }
+  return order;
+}
+
+test('O2O PIN lockout: after 5 wrong PINs even the correct PIN is refused (429) until the buyer regenerates it', async () => {
+  const order = await orderReadyForInspection(S.buyer, S.v2, 90000, 'E2E lockout tees');
+  const { pin } = (await ok('GET', `/orders/${order._id}/o2o`, S.buyer)).o2o;
+  const wrongPin = pin === '000000' ? '111111' : '000000';
+  for (let i = 1; i <= 5; i += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const wrong = await api('POST', `/orders/${order._id}/o2o/verify`, S.v2.token, { pin: wrongPin });
+    assert.equal(wrong.status, 400);
+    assert.equal(wrong.body.code, 'O2O_PIN_INVALID');
+    assert.equal(wrong.body.details.attemptsRemaining, 5 - i);
+  }
+  const locked = await api('POST', `/orders/${order._id}/o2o/verify`, S.v2.token, { pin });
+  assert.equal(locked.status, 429, 'the 6th attempt is refused even with the correct PIN');
+  assert.equal(locked.body.code, 'O2O_PIN_LOCKED');
+  const stillHeld = await Order.findById(order._id).lean();
+  assert.equal(stillHeld.orderStatus, 'AWAITING_O2O');
+  assert.equal(stillHeld.escrowHeld, 63000, 'the 70% stays in escrow');
+  assert.equal(stillHeld.o2oAttempts, 5);
+
+  // The buyer regenerates: attempts reset to 0, the old PIN stops working, the new one releases the 70%.
+  let fresh = (await ok('POST', `/orders/${order._id}/o2o/regenerate`, S.buyer)).o2o;
+  while (fresh.pin === pin) fresh = (await ok('POST', `/orders/${order._id}/o2o/regenerate`, S.buyer)).o2o; // 1-in-a-million clash
+  assert.equal(fresh.attemptsUsed, 0);
+  assert.equal(fresh.attemptsRemaining, 5);
+  const oldPin = await api('POST', `/orders/${order._id}/o2o/verify`, S.v2.token, { pin });
+  assert.equal(oldPin.status, 400);
+  assert.equal(oldPin.body.code, 'O2O_PIN_INVALID', 'the old PIN no longer works');
+  const done = await ok('POST', `/orders/${order._id}/o2o/verify`, S.v2.token, { pin: fresh.pin });
+  assert.equal(done.order.orderStatus, 'COMPLETED');
+  assert.equal(done.order.escrowHeld, 0);
+  const finalRelease = done.order.escrowLedger.find((e) => e.type === 'FINAL_RELEASE');
+  assert.equal(finalRelease.amount, 63000, 'the new PIN released the 70%');
+  assertLedgerBalanced(await Order.findById(order._id).lean());
+  S.lockoutOrder = order;
+});
+
+// ── 17d. 30-day pair rating rule ──────────────────────────────────────────────────────────
+test('30-day pair rule: a second rating by the same buyer for the same vendor is stored but not counted; another buyer\'s rating is', async () => {
+  const before = await User.findById(S.v2.id).lean();
+  const repeat = await ok('POST', `/orders/${S.lockoutOrder._id}/rate`, S.buyer, { rating: 1, review: 'Second order from the same buyer' });
+  assert.equal(repeat.trustAfter, before.trustScore, 'the repeat rating does not move trust');
+  assert.equal(repeat.order.buyerRating.rating, 1, 'the rating itself is stored');
+  assert.equal(repeat.order.buyerRating.countedInTrust, false);
+  const afterRepeat = await User.findById(S.v2.id).lean();
+  assert.equal(afterRepeat.trustScore, before.trustScore);
+  assert.equal(afterRepeat.ratingCount, before.ratingCount);
+
+  const other = await ok('POST', '/auth/register', null, { name: 'Second Buyer', email: 'buyer2@e2e.test', password: 'Buyer1234', phone: '+94771239876' });
+  S.buyer2 = other.token;
+  const order2 = await orderReadyForInspection(other.token, S.v2, 80000, 'E2E second buyer tees');
+  await ok('POST', `/orders/${order2._id}/o2o/approve`, other.token);
+  const counted = await ok('POST', `/orders/${order2._id}/rate`, other.token, { rating: 5 });
+  const expected = Math.round((0.7 * before.trustScore + 0.3 * 5 + Number.EPSILON) * 100) / 100;
+  assert.equal(counted.order.buyerRating.countedInTrust, true);
+  assert.equal(counted.trustAfter, expected, 'EWMA 0.7 x old + 0.3 x 5');
+  const afterOther = await User.findById(S.v2.id).lean();
+  assert.equal(afterOther.trustScore, expected);
+  assert.equal(afterOther.ratingCount, before.ratingCount + 1);
+});
+
+// ── 17e. Rank-only privacy over many bids ─────────────────────────────────────────────────
+test('rank-only privacy over many socket bids: vendors only ever see their own prices and rank', async () => {
+  const rfq = (await ok('POST', '/rfqs', S.buyer, { title: 'E2E many-bids tees', designSpecs: SPECS })).rfq;
+  const vendors = [S.sV1, S.sV2, S.sV4];
+  for (const s of vendors) {
+    // eslint-disable-next-line no-await-in-loop
+    assert.equal((await emitAck(s, 'rfq:join', { rfqId: rfq._id })).ok, true);
+  }
+  const start = [152000, 149000, 151000];
+  const rounds = 4;
+  for (let round = 0; round < rounds; round += 1) {
+    for (let i = 0; i < vendors.length; i += 1) {
+      const price = start[i] - round * 1700 - i * 13;
+      // eslint-disable-next-line no-await-in-loop
+      const ack = await emitAck(vendors[i], 'bid:place', { rfqId: rfq._id, price, leadTimeDays: 9 + i });
+      assert.equal(ack.ok, true, JSON.stringify(ack));
+      assert.equal(ack.result.totalBids, round === 0 ? i + 1 : vendors.length);
+      assert.equal(ack.result.leaderboard, undefined);
+    }
+  }
+  await sleep(300); // let the last broadcasts arrive
+  const board = await ok('GET', `/rfqs/${rfq._id}`, S.buyer);
+  assert.equal(board.leaderboard.length, 3);
+  const leaderboards = S.sBuyer.events.filter((e) => e.event === 'auction:leaderboard' && e.payload.rfqId === rfq._id);
+  assert.equal(leaderboards.length, rounds * vendors.length, 'the buyer got a leaderboard for every bid');
+  for (const s of [S.sV1, S.sV2, S.sV3, S.sV4]) {
+    assert.ok(!s.events.some((e) => e.event === 'auction:leaderboard'), 'no vendor socket receives the leaderboard');
+  }
+  await ok('POST', `/rfqs/${rfq._id}/cancel`, S.buyer, { reason: 'Privacy test finished' });
 });
 
 // ── 18. Buyer-vendor chat with contact filtering ─────────────────────────────────────────
@@ -1223,4 +1329,27 @@ test('uploads: images are kept in the database, served after the disk copy is lo
   assert.equal(missing.status, 404);
   assert.equal(missing.headers.get('access-control-allow-origin'), '*');
   assert.equal((await get('/uploads/logos/..%2F..%2Fserver.js')).status, 404);
+});
+
+// ── 25. End of run: escrow conservation and rank-only privacy across everything above ──────
+test('end of run: every order\'s escrow ledger balances, every wallet equals the ledger, and no vendor saw another vendor\'s price', async () => {
+  const orders = await Order.find().lean();
+  assert.ok(orders.length >= 4, `orders created in the run: ${orders.length}`);
+  for (const order of orders) assertLedgerBalanced(order);
+  assert.ok(orders.some((o) => o.escrowLedger.some((e) => e.type === 'DISPUTE_RELEASE')) && orders.some((o) => o.escrowLedger.some((e) => e.type === 'REFUND')), 'the run covered dispute payouts');
+
+  const users = await User.find().select('name companyName walletBalance').lean();
+  assert.deepEqual(walletDiscrepancies(orders, users), [], 'wallets equal the ledger entries paid to each user');
+
+  const vendorSockets = [[S.sV1, S.v1], [S.sV2, S.v2], [S.sV3, S.v3], [S.sV4, S.v4]];
+  for (const [socket, vendor] of vendorSockets) {
+    assert.ok(!socket.events.some((e) => e.event === 'auction:leaderboard'), 'no vendor socket ever received auction:leaderboard');
+    // eslint-disable-next-line no-await-in-loop
+    const own = new Set((await Bid.find({ vendorId: vendor.id }).lean()).flatMap((b) => [b.price, ...(b.revisions || []).map((r) => r.price)]));
+    const seen = valuesOf(socket, 'price');
+    const foreign = seen.filter((p) => !own.has(p));
+    assert.deepEqual(foreign, [], `vendor ${vendor.id} received prices that are not its own`);
+  }
+  const totalBids = await Bid.countDocuments();
+  assert.ok(totalBids >= 8, `bids in the run: ${totalBids}`);
 });
