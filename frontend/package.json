@@ -10,7 +10,8 @@
     "build:android": "vite build --mode android && cap sync android",
     "android:apk": "npm run build:android && cd android && ./gradlew assembleDebug",
     "preview": "vite preview",
-    "build:models": "node scripts/build-garment-models.mjs"
+    "build:models": "node scripts/build-garment-models.mjs",
+    "test:ui": "playwright test"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.2",
@@ -34,6 +35,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.2",
+    "@playwright/test": "1.63.0",
     "@tailwindcss/vite": "^4.0.0",
     "@vitejs/plugin-react": "^4.3.4",
     "delaunator": "5.1.0",
