@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const ApiError = require('../utils/ApiError');
 const {
   ORDER_STATUS,
   ESCROW_STATUS,
@@ -157,4 +158,66 @@ orderSchema.virtual('amountReleasedToVendor').get(function amountReleasedToVendo
     .reduce((sum, e) => sum + e.amount, 0);
 });
 
+// ───────────────────────── Append-only escrow ledger ─────────────────────────
+// Ledger entries may be ADDED (order.escrowLedger.push(...) then save(), or $push in a query), but an
+// entry that is already stored can never be edited or removed: not through save(), not through a query
+// update and not through a replacement. Services only ever push, so they work unchanged.
+// (Same idea as KybAccessLog's append-only hooks, plus a save() check, since documents are saved here.)
+
+const entryKey = (e) =>
+  JSON.stringify([e.type, Number(e.amount), e.toUserId ? String(e.toUserId) : null, e.reference ?? null, e.note ?? null, e.at ? new Date(e.at).getTime() : null]);
+const ledgerKeys = (doc) => (doc.escrowLedger || []).map(entryKey);
+const appendOnlyError = (detail) => ApiError.conflict(`Escrow ledger entries are append-only: ${detail}`, { code: 'LEDGER_APPEND_ONLY' });
+
+// Remember the stored entries when an order is loaded and after every save.
+orderSchema.post('init', function rememberLedger() {
+  this.$locals.storedLedger = ledgerKeys(this);
+});
+orderSchema.post('save', function rememberSavedLedger() {
+  this.$locals.storedLedger = ledgerKeys(this);
+});
+
+orderSchema.pre('save', function guardLedgerOnSave(next) {
+  const stored = this.$locals.storedLedger;
+  if (this.isNew || !stored || !this.isModified('escrowLedger')) return next();
+  const current = ledgerKeys(this);
+  if (current.length < stored.length) return next(appendOnlyError('an existing entry was removed'));
+  const changed = stored.findIndex((key, i) => key !== current[i]);
+  if (changed !== -1) return next(appendOnlyError(`entry ${changed} was changed`));
+  return next();
+});
+
+const LEDGER = 'escrowLedger';
+const touchesLedger = (key) => key === LEDGER || key.startsWith(`${LEDGER}.`) || key.startsWith(`${LEDGER}$`);
+
+/** Returns a reason when a query update would rewrite stored ledger entries (only a plain $push is allowed). */
+function ledgerRewrite(update) {
+  if (!update || typeof update !== 'object') return null;
+  if (Array.isArray(update)) return update.some((stage) => JSON.stringify(stage).includes(LEDGER)) ? 'an aggregation-pipeline update' : null;
+  for (const [op, value] of Object.entries(update)) {
+    if (!op.startsWith('$')) {
+      if (touchesLedger(op)) return `a direct assignment to ${op}`;
+      continue;
+    }
+    if (!value || typeof value !== 'object') continue;
+    for (const [key, arg] of Object.entries(value)) {
+      if (!touchesLedger(key)) continue;
+      if (op !== '$push' || key !== LEDGER) return `${op} on ${key}`;
+      // $push may only add at the end: no $position, $slice or $sort.
+      if (arg && typeof arg === 'object' && ['$position', '$slice', '$sort'].some((m) => m in arg)) return '$push with $position/$slice/$sort';
+    }
+  }
+  return null;
+}
+
+orderSchema.pre(['updateOne', 'updateMany', 'findOneAndUpdate'], function guardLedgerUpdates(next) {
+  const reason = ledgerRewrite(this.getUpdate());
+  return reason ? next(appendOnlyError(reason)) : next();
+});
+orderSchema.pre(['replaceOne', 'findOneAndReplace'], function guardLedgerReplace(next) {
+  const replacement = this.getUpdate ? this.getUpdate() : null;
+  return replacement && LEDGER in replacement ? next(appendOnlyError('a replacement document')) : next();
+});
+
 module.exports = mongoose.model('Order', orderSchema);
+module.exports.ledgerRewrite = ledgerRewrite;
