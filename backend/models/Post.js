@@ -114,6 +114,9 @@ const postSchema = new mongoose.Schema(
     archivedAt: { type: Date },
     // Which contact-info categories were masked (phone, email, app, link...). Admin moderation only.
     contactFlags: { type: [String], default: [] },
+    // Every photo of the post is gone (uploaded before uploads were kept in MongoDB, then wiped from the
+    // server disk). Hidden from buyers until the vendor replaces the photos. See feedService.markMissingImages.
+    photosLost: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

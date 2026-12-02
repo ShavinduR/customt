@@ -72,22 +72,58 @@ async function paginate(filter, { cursor, limit }) {
   return { items, nextCursor: hasMore ? encodeCursor(items[items.length - 1]) : null };
 }
 
+const nameOf = (url) => path.basename(String(url).split('?')[0]);
+const CONTENT_TYPES = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
+
+/** Copies a photo that is still on disk but has no database copy into StoredUpload, so it survives restarts. */
+async function backUpDiskCopy(name) {
+  const match = /^([a-f0-9]{24})-\d+-[a-f0-9]{8}\.(png|jpg|webp)$/.exec(name);
+  if (!match) return false;
+  try {
+    const data = await fs.promises.readFile(path.join(config.uploadDir, 'logos', name));
+    await StoredUpload.create({ filename: name, ownerId: match[1], contentType: CONTENT_TYPES[match[2]], size: data.length, data });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Photos uploaded before uploads were copied into MongoDB (Nov 2026) lived only on the server's disk, which
- * the host wipes on restart. Marks each post's photos that exist neither in StoredUpload nor on disk, so the
- * app can show a placeholder and ask the vendor to repost. One query per page of posts.
+ * the host wipes on restart. For each post this sets `missingImages` (photos found neither in StoredUpload nor
+ * on disk) and `photosLost` (every photo is missing), and saves `photosLost` when it changed, so buyer queries
+ * can skip those posts. A photo still on disk without a database copy is backed up on the way.
+ * One StoredUpload query for the whole list.
  */
 async function markMissingImages(posts) {
-  const nameOf = (url) => String(url).split('/').pop();
   const names = [...new Set(posts.flatMap((p) => (p.images || []).map(nameOf)))];
-  if (!names.length) return posts;
-  const stored = new Set(await StoredUpload.find({ filename: { $in: names } }).distinct('filename'));
-  const onDisk = (name) => fs.existsSync(path.join(config.uploadDir, 'logos', path.basename(name)));
+  const stored = new Set(names.length ? await StoredUpload.find({ filename: { $in: names } }).distinct('filename') : []);
+  const onDisk = new Set(names.filter((n) => !stored.has(n) && fs.existsSync(path.join(config.uploadDir, 'logos', n))));
+  await Promise.all([...onDisk].map(backUpDiskCopy));
+
+  const lostNow = [];
+  const foundAgain = [];
   posts.forEach((p) => {
-    p.missingImages = (p.images || []).filter((url) => !stored.has(nameOf(url)) && !onDisk(nameOf(url)));
+    const images = p.images || [];
+    p.missingImages = images.filter((url) => !stored.has(nameOf(url)) && !onDisk.has(nameOf(url)));
+    const lost = images.length > 0 && p.missingImages.length === images.length;
+    if (p._id && lost !== Boolean(p.photosLost)) (lost ? lostNow : foundAgain).push(p._id);
+    p.photosLost = lost;
   });
+  if (lostNow.length) await Post.updateMany({ _id: { $in: lostNow } }, { $set: { photosLost: true } });
+  if (foundAgain.length) await Post.updateMany({ _id: { $in: foundAgain } }, { $set: { photosLost: false } });
   return posts;
 }
+
+/** Startup check: flags active posts whose photos were all lost, so buyers never see empty cards. */
+async function flagLostPostPhotos() {
+  const posts = await Post.find({ status: 'ACTIVE', photosLost: { $ne: true } }).select('images photosLost').lean();
+  await markMissingImages(posts);
+  return posts.filter((p) => p.photosLost).length;
+}
+
+/** The post's vendor and admins manage a post (they see lost photos and can replace them). */
+const canManagePost = (viewer, vendorId) => Boolean(viewer && (viewer.role === ROLES.ADMIN || idEquals(viewer._id, vendorId)));
 
 // ───────────────────────────── Views ─────────────────────────────
 
@@ -110,12 +146,16 @@ function postView(post, viewer) {
   // A populated vendor is a plain object with a name; an unpopulated one is an ObjectId.
   const populated = post.vendorId && typeof post.vendorId === 'object' && 'name' in post.vendorId;
   const vendorId = populated ? post.vendorId._id : post.vendorId;
+  const manager = canManagePost(viewer, vendorId);
+  const missing = post.missingImages || [];
+  // Buyers only get the photos that still exist; the vendor and admins see every photo and which are lost.
+  const available = (post.images || []).filter((url) => !missing.includes(url));
   const view = {
     _id: String(post._id),
     postType: post.postType,
     title: post.title,
     postDescription: post.postDescription,
-    images: post.images,
+    images: manager || !available.length ? post.images : available,
     garmentType: post.garmentType || null,
     printTypes: post.printTypes || [],
     sizeChart: post.sizeChart || null,
@@ -124,10 +164,13 @@ function postView(post, viewer) {
     status: post.status,
     createdAt: post.createdAt,
     vendor: populated ? vendorCard(post.vendorId) : { _id: String(vendorId) },
-    // Photos that were lost before uploads were kept in the database (see markMissingImages).
-    missingImages: post.missingImages || [],
   };
-  if (viewer && (viewer.role === ROLES.ADMIN || idEquals(viewer._id, vendorId))) view.contactFlags = post.contactFlags || [];
+  if (manager) {
+    view.contactFlags = post.contactFlags || [];
+    // Photos lost before uploads were kept in the database (see markMissingImages).
+    view.missingImages = missing;
+    view.photosLost = Boolean(post.photosLost);
+  }
   return view;
 }
 
@@ -145,10 +188,11 @@ function prequalifiedVendorQuery() {
 async function listFeed(viewer, { type, cursor, limit } = {}) {
   const postType = parseType(type);
   const vendorIds = await User.find(prequalifiedVendorQuery()).distinct('_id');
-  const filter = { status: 'ACTIVE', vendorId: { $in: vendorIds } };
+  // Posts whose photos were all lost stay out of the feed until their vendor replaces the photos.
+  const filter = { status: 'ACTIVE', vendorId: { $in: vendorIds }, photosLost: { $ne: true } };
   if (postType) filter.postType = postType;
   const { items, nextCursor } = await paginate(filter, { cursor, limit });
-  return { items: items.map((p) => postView(p, viewer)), nextCursor };
+  return { items: items.filter((p) => !p.photosLost).map((p) => postView(p, viewer)), nextCursor };
 }
 
 async function getPost(viewer, postId) {
@@ -159,6 +203,7 @@ async function getPost(viewer, postId) {
   const visible = post && vendor && (isOwnerOrAdmin || (post.status === 'ACTIVE' && isPrequalified(vendor)));
   if (!visible) throw ApiError.notFound('Post not found');
   await markMissingImages([post]);
+  if (post.photosLost && !isOwnerOrAdmin) throw ApiError.notFound('Post not found');
   return postView(post, viewer);
 }
 
@@ -185,11 +230,16 @@ async function getStorefront(viewer, vendorId, { type, cursor, limit } = {}) {
   }
 
   const tab = parseType(type) || POST_TYPES.PREMIUM_CATALOG;
-  const [counts, completedOrders, page] = await Promise.all([
-    Post.aggregate([{ $match: { vendorId: vendor._id, status: 'ACTIVE' } }, { $group: { _id: '$postType', count: { $sum: 1 } } }]),
+  // Buyers don't see posts whose photos were all lost; the vendor and admins do (to fix them).
+  const manager = canManagePost(viewer, vendor._id);
+  const visible = { vendorId: vendor._id, status: 'ACTIVE', ...(manager ? {} : { photosLost: { $ne: true } }) };
+  const [counts, completedOrders, page, lostPhotoPosts] = await Promise.all([
+    Post.aggregate([{ $match: visible }, { $group: { _id: '$postType', count: { $sum: 1 } } }]),
     Order.countDocuments({ vendorId: vendor._id, orderStatus: ORDER_STATUS.COMPLETED }),
-    paginate({ vendorId: vendor._id, status: 'ACTIVE', postType: tab }, { cursor, limit }),
+    paginate({ ...visible, postType: tab }, { cursor, limit }),
+    manager ? Post.countDocuments({ vendorId: vendor._id, status: 'ACTIVE', photosLost: true }) : 0,
   ]);
+  if (!manager) page.items = page.items.filter((p) => !p.photosLost);
   const tabCounts = Object.fromEntries(POSTS.TYPES.map((t) => [t, 0]));
   counts.forEach((c) => {
     tabCounts[c._id] = c.count;
@@ -209,6 +259,8 @@ async function getStorefront(viewer, vendorId, { type, cursor, limit } = {}) {
     tab,
     items: page.items.map((p) => postView(p, viewer)),
     nextCursor: page.nextCursor,
+    // Posts hidden from buyers because all their photos were lost (vendor and admins only).
+    ...(manager ? { lostPhotoPosts } : {}),
     // The UI shows "Request Direct Quote" only when the server would accept one.
     canRequestDirectQuote: viewer.role === ROLES.BUYER && prequalified,
   };
@@ -262,6 +314,33 @@ async function createPost(vendor, body) {
   return { post: postView(view, vendor), blocked: post.contactFlags };
 }
 
+/**
+ * PATCH /api/posts/:id/images { images } - the post's vendor replaces its photos (e.g. photos lost in an
+ * earlier server update), keeping everything else: title, specs, size chart and its place in the feed.
+ * Every photo must be the vendor's own raster upload that is stored in the database.
+ */
+async function replacePostImages(vendor, postId, images) {
+  assertObjectId(postId, 'post id');
+  const post = await Post.findById(postId);
+  if (!post || post.status !== 'ACTIVE') throw ApiError.notFound('Post not found');
+  if (!idEquals(post.vendorId, vendor._id)) throw ApiError.forbidden('You can only change the photos of your own posts');
+  const list = Array.isArray(images) ? [...new Set(images.map((u) => String(u).trim()))] : [];
+  if (list.length < POSTS.MIN_IMAGES || list.length > POSTS.MAX_IMAGES) {
+    throw ApiError.badRequest(`Add ${POSTS.MIN_IMAGES} to ${POSTS.MAX_IMAGES} photos`, { code: 'POST_IMAGES_COUNT' });
+  }
+  const [checked] = await markMissingImages([{ images: list }]);
+  if (checked.missingImages.length) {
+    throw ApiError.badRequest('Some photos could not be found on CustomT. Please upload them again.', { code: 'POST_IMAGES_MISSING' });
+  }
+  post.images = list; // the schema checks they are this vendor's own PNG/JPG/WEBP uploads
+  post.photosLost = false;
+  await post.save();
+  await post.populate('vendorId', VENDOR_CARD_FIELDS);
+  const view = post.toObject();
+  await markMissingImages([view]);
+  return postView(view, vendor);
+}
+
 /** DELETE /api/posts/:id - the vendor (or an admin) archives a post; it leaves the feed and storefront. */
 async function archivePost(user, postId) {
   assertObjectId(postId, 'post id');
@@ -306,6 +385,8 @@ module.exports = {
   updateStorefront,
   postView,
   markMissingImages,
+  flagLostPostPhotos,
+  replacePostImages,
   encodeCursor,
   decodeCursor,
   isPrequalified,

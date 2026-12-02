@@ -41,6 +41,18 @@ const { io: ioClient } = require('socket.io-client');
 const { start } = require('../../server');
 const { disconnectDB } = require('../../config/db');
 const { User, RFQ, Bid, Order, Message, Post } = require('../../models');
+const StoredUpload = require('../../models/StoredUpload');
+
+/** Gives a test photo path a database copy, like a real upload (POST /api/uploads/logo) would. */
+async function storePhoto(photoPath) {
+  const filename = photoPath.split('/').pop();
+  await StoredUpload.updateOne(
+    { filename },
+    { $setOnInsert: { filename, ownerId: filename.slice(0, 24), contentType: 'image/jpeg', size: 3, data: Buffer.from([0xff, 0xd8, 0xff]) } },
+    { upsert: true }
+  );
+  return photoPath;
+}
 const { closeExpiredAuctions, stopAuctionScheduler } = require('../../services/auctionService');
 const { getLastTestMessage } = require('../../services/mailer');
 
@@ -757,10 +769,7 @@ test('phase 5: vendor posts are filtered and validated, the feed paginates, Dire
   assert.equal(unverified.status, 403);
   assert.equal(unverified.body.code, 'PERA_QUALIFICATION_LOCK', 'unverified vendors cannot post');
 
-  // These test photos were never uploaded, like photos lost before uploads were kept in MongoDB:
-  // they are flagged so the app shows a placeholder and asks the vendor to repost.
-  const lostPhotos = (await ok('GET', '/posts', buyer)).items;
-  lostPhotos.forEach((p) => assert.deepEqual(p.missingImages, p.images, 'photos that exist nowhere are flagged'));
+  await Promise.all([S.v1.id, S.v2.id, S.v4.id].map((id) => storePhoto(img(id))));
 
   const noChart = await api('POST', '/posts', S.v1.token, { ...premium, sizeChart: [], fabricSpecs: undefined });
   assert.equal(noChart.status, 400);
@@ -854,6 +863,56 @@ test('phase 5: vendor posts are filtered and validated, the feed paginates, Dire
 });
 
 // ── 22. KYB onboarding: buyer applies, admin reviews, buyer becomes a vendor ─────────────
+// ── 21b. Posts whose photos were lost: hidden from buyers until the vendor replaces the photos ──
+test('lost post photos: the post is hidden from buyers, the vendor sees why and replaces the photos in place', async () => {
+  const buyer = (await ok('POST', '/auth/login', null, { email: 'feed@e2e.test', password: 'Buyer1234' })).token;
+  const kept = await storePhoto(`/uploads/logos/${S.v1.id}-1731480000500-a1b2c3d4.jpg`);
+  const lost = `/uploads/logos/${S.v1.id}-1731480000600-deadbeef.jpg`; // never stored: like a photo wiped from disk
+
+  const created = (await ok('POST', '/posts', S.v1.token, { postType: 'INSPIRATION', title: 'Lost photo post', images: [lost] })).post;
+  assert.equal(created.photosLost, true);
+  assert.deepEqual(created.missingImages, [lost], 'the vendor is told which photos are gone');
+
+  const feedIds = async () => (await ok('GET', '/posts?limit=50', buyer)).items.map((p) => p._id);
+  assert.ok(!(await feedIds()).includes(created._id), 'buyers never see a post without photos');
+  assert.equal((await api('GET', `/posts/${created._id}`, buyer)).status, 404);
+  const buyerStore = await ok('GET', `/vendors/${S.v1.id}/storefront?type=INSPIRATION`, buyer);
+  assert.ok(!buyerStore.items.some((p) => p._id === created._id));
+  const ownerStore = await ok('GET', `/vendors/${S.v1.id}/storefront?type=INSPIRATION`, S.v1.token);
+  const own = ownerStore.items.find((p) => p._id === created._id);
+  assert.equal(own.photosLost, true, 'the vendor still sees it, to fix it');
+  assert.equal(ownerStore.lostPhotoPosts, 1, 'the vendor is told how many posts need new photos');
+  assert.equal(buyerStore.lostPhotoPosts, undefined);
+  assert.equal(ownerStore.tabs.INSPIRATION, buyerStore.tabs.INSPIRATION + 1, 'tab counts only include what buyers can see');
+  for (const p of buyerStore.items) assert.equal(p.missingImages, undefined, 'lost-photo details are for the vendor only');
+
+  // Replacing the photos: only the owner, only stored uploads, then the post is back with its date.
+  assert.equal((await api('PATCH', `/posts/${created._id}/images`, S.v2.token, { images: [kept] })).status, 403);
+  assert.equal((await api('PATCH', `/posts/${created._id}/images`, buyer, { images: [kept] })).status, 403);
+  const stillLost = await api('PATCH', `/posts/${created._id}/images`, S.v1.token, { images: [lost] });
+  assert.equal(stillLost.status, 400);
+  assert.equal(stillLost.body.code, 'POST_IMAGES_MISSING');
+  assert.equal((await api('PATCH', `/posts/${created._id}/images`, S.v1.token, { images: [] })).status, 400);
+  const fixed = await ok('PATCH', `/posts/${created._id}/images`, S.v1.token, { images: [kept] });
+  assert.equal(fixed.post.photosLost, false);
+  assert.deepEqual(fixed.post.images, [kept]);
+  assert.equal(fixed.post.createdAt, created.createdAt, 'the post keeps its date and place in the feed');
+  assert.ok((await feedIds()).includes(created._id), 'visible to buyers again');
+
+  // A post with some photos lost stays visible; buyers only get the photos that still exist.
+  const mixed = (await ok('POST', '/posts', S.v1.token, { postType: 'INSPIRATION', title: 'Half lost post', images: [kept, lost] })).post;
+  assert.equal(mixed.photosLost, false);
+  const mixedForBuyer = await ok('GET', `/posts/${mixed._id}`, buyer);
+  assert.deepEqual(mixedForBuyer.post.images, [kept]);
+
+  // The startup check flags lost posts without a request having seen them.
+  await Post.updateOne({ _id: created._id }, { $set: { images: [lost], photosLost: false } });
+  const { flagLostPostPhotos } = require('../../services/feedService');
+  assert.ok((await flagLostPostPhotos()) >= 1);
+  assert.equal((await Post.findById(created._id).lean()).photosLost, true);
+  await Post.updateMany({ _id: { $in: [created._id, mixed._id] } }, { $set: { status: 'ARCHIVED' } });
+});
+
 test('KYB: buyer-only sign-up, private document upload, admin review with changes requested, approval upgrades the role', async () => {
   const sharp = require('sharp');
   const { VendorApplication, KybAccessLog } = require('../../models');
@@ -1133,6 +1192,7 @@ test('uploads: images are kept in the database, served after the disk copy is lo
   const kept = filePath;
   const { markMissingImages } = require('../../services/feedService');
   const [checked] = await markMissingImages([{ images: [kept, `/uploads/logos/${postUser._id}-1731480000000-deadbeef.png`] }]);
+  assert.equal(checked.photosLost, false, 'one photo still exists, so the post is not hidden');
   assert.deepEqual(checked.missingImages, [`/uploads/logos/${postUser._id}-1731480000000-deadbeef.png`], 'only the photo stored nowhere is missing');
 
   // Unknown or malformed names are a plain 404 (still with CORS, so the 3D view can report it cleanly).

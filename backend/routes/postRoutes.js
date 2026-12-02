@@ -64,6 +64,16 @@ router.post(
   })
 );
 
+/** PATCH /api/posts/:id/images { images[1-6] } - the post's vendor replaces its photos (keeps everything else). */
+router.patch(
+  '/:id/images',
+  authorize(ROLES.VENDOR),
+  asyncHandler(async (req, res) => {
+    const post = await feedService.replacePostImages(req.user, req.params.id, req.body.images);
+    res.json({ success: true, message: 'Photos updated. Your post is visible to buyers again.', post });
+  })
+);
+
 /** DELETE /api/posts/:id - archive (vendor: own posts; admin: any post, for moderation). */
 router.delete(
   '/:id',

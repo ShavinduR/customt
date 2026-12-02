@@ -1,6 +1,6 @@
 import { memo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, ArrowRight, ChevronLeft, ChevronRight, ImageOff, Ruler, ShieldCheck, Store, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowRight, ChevronLeft, ChevronRight, ImageOff, ImagePlus, Ruler, ShieldCheck, Store, Trash2 } from 'lucide-react';
 import { Badge, Button, ButtonLink, TrustStars, cx } from '../ui';
 import { formatLKR, formatNumber, formatRelative, initials } from '../../utils/format';
 import { POST_TYPE_META, postCta } from '../../utils/posts';
@@ -90,7 +90,7 @@ function SizeChart({ rows }) {
  * One vendor post. The call to action depends on the post type (see utils/posts.js) and always leads
  * into the configurator, so the deal stays on CustomT and is paid through escrow.
  */
-function PostCard({ post, viewerRole, showVendor = true, onRemove }) {
+function PostCard({ post, viewerRole, showVendor = true, onRemove, onReplacePhotos }) {
   const [expanded, setExpanded] = useState(false);
   const [showChart, setShowChart] = useState(false);
   const meta = POST_TYPE_META[post.postType];
@@ -203,11 +203,21 @@ function PostCard({ post, viewerRole, showVendor = true, onRemove }) {
             </p>
           )}
           {canManage && post.missingImages?.length > 0 && (
-            <p className="flex gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800 ring-1 ring-inset ring-amber-200">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              {post.missingImages.length === post.images.length ? 'The photos of this post' : `${post.missingImages.length} of ${post.images.length} photos`} were lost in an
-              earlier server update. Buyers see a placeholder. Remove this post and publish it again with the photos.
-            </p>
+            <div className="rounded-lg bg-amber-50 px-2.5 py-2 text-xs text-amber-900 ring-1 ring-inset ring-amber-200">
+              <p className="flex gap-1.5">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {post.photosLost
+                    ? 'The photos of this post were lost in an earlier server update. Buyers can’t see this post until the photos are replaced.'
+                    : `${post.missingImages.length} of ${post.images.length} photos were lost in an earlier server update. Buyers only see the remaining photos.`}
+                </span>
+              </p>
+              {onReplacePhotos && (
+                <Button size="sm" icon={ImagePlus} className="mt-2 w-full" onClick={() => onReplacePhotos(post)}>
+                  Replace photos
+                </Button>
+              )}
+            </div>
           )}
           {post.contactFlags?.length > 0 && (
             <p className="text-[11px] text-amber-700">Contact details were removed from this post ({post.contactFlags.join(', ')}).</p>

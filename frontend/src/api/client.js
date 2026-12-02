@@ -173,6 +173,8 @@ export const postApi = {
   get: (id) => unwrap(http.get(`/posts/${id}`)),
   create: (payload) => unwrap(http.post('/posts', payload)),
   remove: (id) => unwrap(http.delete(`/posts/${id}`)),
+  /** The post's vendor gives it new photos (keeps everything else). */
+  replaceImages: (id, images) => unwrap(http.patch(`/posts/${id}/images`, { images })),
 };
 
 export const storefrontApi = {
