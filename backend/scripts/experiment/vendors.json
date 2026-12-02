@@ -1,0 +1,38 @@
+{
+  "_comment": "Experiment vendors for scripts/seedExperimentVendors.js. Trust scores are fixed per vendor so every session starts from the same state. Passwords are not stored here: set EXPERIMENT_VENDOR_PASSWORD.",
+  "vendors": [
+    {
+      "key": "A",
+      "email": "exp-vendor-a@customt.test",
+      "name": "Experiment Vendor A",
+      "companyName": "Lanka Print House",
+      "phone": "+94700000101",
+      "businessRegNo": "EXP-0001",
+      "capabilities": ["Screen Printing", "DTF"],
+      "maxCapacity": 500,
+      "trustScore": 4.5
+    },
+    {
+      "key": "B",
+      "email": "exp-vendor-b@customt.test",
+      "name": "Experiment Vendor B",
+      "companyName": "Kandy Tee Works",
+      "phone": "+94700000102",
+      "businessRegNo": "EXP-0002",
+      "capabilities": ["Screen Printing", "DTF"],
+      "maxCapacity": 500,
+      "trustScore": 3.5
+    },
+    {
+      "key": "C",
+      "email": "exp-vendor-c@customt.test",
+      "name": "Experiment Vendor C",
+      "companyName": "Galle Garment Prints",
+      "phone": "+94700000103",
+      "businessRegNo": "EXP-0003",
+      "capabilities": ["Screen Printing", "DTF"],
+      "maxCapacity": 500,
+      "trustScore": 4.0
+    }
+  ]
+}
