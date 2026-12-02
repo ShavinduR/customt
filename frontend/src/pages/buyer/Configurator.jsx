@@ -41,6 +41,7 @@ import { Group, IconButton, Kbd, Panel, PanelHeader, Segmented, StudioButton, Ti
 import { LayerInspector, LayerList, PatternEditor, allLayersOf, useArtwork } from '../../components/studio/ArtworkPanels';
 import { COLOR_SWATCHES, FABRIC_INFO, GARMENT_INFO, PRINT_TYPE_INFO } from '../../utils/status';
 import { SIDE_LABEL } from '../../utils/garmentGeometry';
+import ErrorBoundary from '../../components/ErrorBoundary';
 import { hasPhotoMockup } from '../../utils/photoMockup';
 import { estimateDeliveryDays, layersOf, printedSides } from '../../utils/design';
 
@@ -743,6 +744,7 @@ export default function Configurator() {
         {viewMode !== '2d' && (
           <Panel data-tour="viewer" className={cx('relative h-[22rem] sm:h-[30rem] lg:h-[36rem] xl:h-auto', viewMode === '3d' && 'lg:col-span-2')}>
             <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_35%,rgba(99,102,241,0.16),transparent_60%),radial-gradient(ellipse_at_50%_100%,rgba(255,255,255,0.05),transparent_50%)]" />
+            <ErrorBoundary variant="panel" dark label="The preview">
             <Suspense
               fallback={
                 <div className="flex h-full items-center justify-center gap-2 text-sm text-zinc-400">
@@ -786,6 +788,7 @@ export default function Configurator() {
                 <Shirt3DViewer specs={specs} variant="studio" height="100%" view={side === 'insideLabel' ? 'back' : side} onViewChange={onViewChange} className="relative" />
               )}
             </Suspense>
+            </ErrorBoundary>
             {hasPhotoMockup(specs.garmentType) && (
               <div className="absolute bottom-3 left-3 z-10 sm:left-1/2 sm:-translate-x-1/2">
                 <Segmented
