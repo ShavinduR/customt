@@ -1,0 +1,53 @@
+%% Deployment of CustomT. Names from backend/server.js, frontend/vercel.json, backend/services/kybStorage.js,
+%% .github/workflows/ci.yml, .github/workflows/android.yml and render.yaml (autoDeploy: true).
+flowchart LR
+    subgraph Users
+        Browser["Web browser<br/>(buyer, vendor, admin)"]
+        Android["Android app<br/>Capacitor WebView, https://localhost"]
+    end
+
+    subgraph Vercel["Vercel (static hosting)"]
+        SPA["React SPA (Vite build)<br/>CSP, HSTS, X-Frame-Options DENY<br/>PWA service worker"]
+    end
+
+    subgraph Render["Render web service (free tier: sleeps when idle, cold start on first request)"]
+        direction TB
+        MW["Express middleware<br/>helmet, CORS allowlist (CLIENT_URL + NATIVE_APP_ORIGINS),<br/>JSON 1 MB, rate limit 600 requests/min on /api"]
+        REST["REST routes /api/*<br/>auth, rfqs, orders, vendor, admin, posts, kyb, uploads"]
+        IO["Socket.IO on the same HTTP server<br/>JWT handshake, rooms user_*, role_*, rfq_*<br/>40 events / 10 s per connection"]
+        SCHED["Schedulers<br/>auction close every AUCTION_SCHEDULER_INTERVAL_MS (10 s)<br/>KYB retention purge hourly"]
+        UPL["/uploads (public images)<br/>disk cache + StoredUpload fallback"]
+        MW --> REST
+    end
+
+    subgraph Atlas["MongoDB Atlas"]
+        DB[("10 collections<br/>users, rfqs, bids, orders (escrow ledger),<br/>messages, posts, vendorapplications,<br/>kybaccesslogs, authtickets, storeduploads")]
+    end
+
+    subgraph R2["Cloudflare R2 (private bucket)"]
+        KYB[("KYB documents<br/>no public URL")]
+    end
+
+    Repo["GitHub repository<br/>ShavinduR/customt"]
+
+    subgraph GHA["GitHub Actions (CI; does not deploy the web app or API)"]
+        CI1["Backend: unit + end-to-end (MongoDB 7)<br/>+ evaluation scripts against a local server"]
+        CI2["Frontend: production build"]
+        CI3["UI smoke: Playwright (Chromium)"]
+        CI4["Android: build APK, publishes the android-latest pre-release"]
+    end
+
+    Browser -->|HTTPS| SPA
+    Android -->|bundled SPA| REST
+    SPA -->|HTTPS REST + JWT| MW
+    SPA <-->|WSS Socket.IO| IO
+    Android <-->|WSS| IO
+    REST --> DB
+    IO --> DB
+    SCHED --> DB
+    UPL --> DB
+    REST -->|"S3 API (PutObject, GetObject)"| KYB
+    REST -.->|"60-second presigned link, admins only"| Browser
+    Repo -.->|"push / pull request: run checks"| GHA
+    Repo -.->|"autoDeploy on push to main (render.yaml)"| Render
+    Repo -.->|"Vercel Git integration: production from main, previews for PRs"| Vercel

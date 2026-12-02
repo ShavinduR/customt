@@ -1,0 +1,229 @@
+%% CustomT data model (MongoDB via Mongoose), generated from backend/models/*.js.
+%% 10 collections. Embedded sub-documents are drawn as their own boxes with an "embeds" relation.
+%% Attribute comments: "unique", "idx" (single-field index), "TTL", "partial unique", "hidden" (select:false),
+%% "immutable". Compound indexes are listed in the comment of their first field. Not every field is shown:
+%% every indexed, referencing or research-relevant field is.
+erDiagram
+    USER {
+        ObjectId _id PK
+        string email UK "unique"
+        string passwordHash "hidden"
+        string oauth_facebook_id UK "partial unique (oauth.facebook.id is a string)"
+        string role "idx; compound (role, isVerified, capabilities, maxCapacity)"
+        string companyName
+        string businessRegNo
+        array capabilities
+        number maxCapacity
+        number trustScore "EWMA, default 3.5, 1..5"
+        number ratingCount
+        boolean isVerified "idx"
+        date licenseExpiryDate
+        string vendorStatus "idx; KYB status"
+        ObjectId currentApplicationId FK
+        number walletBalance "simulated wallet"
+        boolean isActive
+        date passwordChangedAt
+    }
+    RFQ {
+        ObjectId _id PK
+        string rfqCode UK "unique"
+        ObjectId buyerId FK "idx"
+        string status "idx; compound (status, expiresAt)"
+        boolean isLocked "spec lock (pre-save + query hooks)"
+        date expiresAt "idx"
+        date originalExpiresAt
+        number extensionCount "soft-close extensions"
+        number bidCount
+        ObjectId directVendorId FK "idx; immutable"
+        ObjectId awardedBidId FK
+        ObjectId awardedVendorId FK
+        ObjectId orderId FK
+    }
+    DESIGN_SPECS {
+        string garmentType
+        string fabric
+        number gsm
+        string printType "compound (designSpecs.printType, designSpecs.totalQuantity, status)"
+        array textLayers
+        array imageLayers
+        array printedSides
+        object sizeBreakdown
+        number totalQuantity "MOQ 20"
+    }
+    PRICE_DIAGNOSTIC {
+        number bidCount
+        number mean
+        number stdDev
+        number coefficientOfVariation
+        boolean highVariance "CV > 0.35 with >= 3 bids"
+    }
+    BID {
+        ObjectId _id PK
+        ObjectId rfqId FK "idx; unique (rfqId, vendorId); compound (rfqId, rank)"
+        ObjectId vendorId FK "idx"
+        number price
+        number unitPrice
+        number leadTimeDays
+        number trustScoreSnapshot
+        number score "0.5 price + 0.3 trust + 0.2 lead time"
+        number rank
+        string status
+        number revisionCount
+        date lastSubmittedAt
+    }
+    BID_REVISION {
+        number price
+        number leadTimeDays
+        string notes
+        number rankBefore
+        date submittedAt
+    }
+    ORDER {
+        ObjectId _id PK
+        string orderCode UK "unique"
+        ObjectId rfqId FK "unique"
+        ObjectId buyerId FK "idx"
+        ObjectId vendorId FK "idx"
+        ObjectId bidId FK
+        number agreedPrice
+        number advanceAmount "30%"
+        number finalAmount "70%"
+        number escrowHeld
+        string orderStatus "idx"
+        string escrowStatus "idx"
+        string productionStatus
+        string o2oPin "hidden; AES-256-GCM sealed"
+        number o2oAttempts "max 5"
+        string o2oMethod
+        boolean dispute_isOpen "idx (dispute.isOpen)"
+        number __v "optimistic concurrency"
+    }
+    ESCROW_LEDGER_ENTRY {
+        string type "ESCROW_DEPOSIT, ADVANCE_RELEASE, FINAL_RELEASE, DISPUTE_RELEASE, REFUND"
+        number amount
+        ObjectId toUserId FK
+        string reference
+        string note
+        date at
+    }
+    DISPUTE {
+        boolean isOpen
+        string category
+        string desiredResolution
+        string description
+        array evidenceUrls
+        boolean toneFlagged
+        string previousEscrowStatus
+        string previousOrderStatus
+        string resolution "RELEASE_TO_VENDOR, REFUND_BUYER, SPLIT, RESUME_PRODUCTION"
+        number vendorAmount
+        number buyerAmount
+        ObjectId resolvedBy FK
+    }
+    DISPUTE_NOTE {
+        ObjectId authorId FK
+        string authorRole
+        string audience "buyer, vendor, admin, all"
+        string template
+        string message
+    }
+    BUYER_RATING {
+        number rating "1..5"
+        string review
+        number trustBefore
+        number trustAfter
+        boolean countedInTrust "false = repeat pair rating within 30 days"
+        date ratedAt
+    }
+    PRODUCTION_TIMELINE_ENTRY {
+        string status
+        string note
+        ObjectId actorId FK
+        date at
+    }
+    MESSAGE {
+        ObjectId _id PK
+        ObjectId orderId FK "compound (orderId, createdAt)"
+        ObjectId senderId FK
+        string senderRole
+        string body "contact details masked"
+        string originalBody "hidden; admins only"
+        boolean flagged "compound (flagged, createdAt)"
+        date readAt
+    }
+    POST {
+        ObjectId _id PK
+        ObjectId vendorId FK "idx; compound (vendorId, status, postType, createdAt, _id)"
+        string postType
+        string title
+        array images
+        string status "compound (status, createdAt, _id) and (status, postType, createdAt, _id)"
+        array contactFlags
+        boolean photosLost
+    }
+    VENDOR_APPLICATION {
+        ObjectId _id PK
+        ObjectId userId FK "idx; partial unique one_open_application_per_user"
+        string status "idx; compound (status, submittedAt)"
+        string owner_nicHash "idx; hidden (owner.nicHash)"
+        array riskFlags
+        date purgeAfter "idx"
+        number __v "optimistic concurrency"
+    }
+    KYB_DOCUMENT {
+        string type
+        string storageKey "private R2 object key"
+        string mimeType
+        number sizeBytes
+        string sha256
+        string review_status "review.status"
+    }
+    KYB_ACCESS_LOG {
+        ObjectId _id PK
+        ObjectId adminId FK "idx"
+        ObjectId applicationId FK "idx"
+        ObjectId documentId
+        string action "VIEW, LINK"
+        date at
+    }
+    AUTH_TICKET {
+        ObjectId _id PK
+        string tokenHash UK "unique"
+        string type
+        ObjectId userId FK
+        date expiresAt "TTL (expireAfterSeconds 0)"
+        date usedAt
+    }
+    STORED_UPLOAD {
+        ObjectId _id PK
+        string filename UK "unique"
+        ObjectId ownerId FK "idx"
+        string contentType
+        number size
+        binary data "hidden"
+    }
+
+    USER ||--o{ RFQ : "buyerId"
+    RFQ ||--|| DESIGN_SPECS : "embeds designSpecs (locked once bidding opens)"
+    RFQ ||--o| PRICE_DIAGNOSTIC : "embeds priceDiagnostic"
+    RFQ ||--o{ BID : "rfqId"
+    USER ||--o{ BID : "vendorId"
+    BID ||--o{ BID_REVISION : "embeds revisions[]"
+    RFQ ||--o| ORDER : "rfqId (unique)"
+    BID ||--o| ORDER : "bidId"
+    USER ||--o{ ORDER : "buyerId, vendorId"
+    ORDER ||--o{ ESCROW_LEDGER_ENTRY : "embeds escrowLedger[] (APPEND-ONLY guard)"
+    ESCROW_LEDGER_ENTRY }o--o| USER : "toUserId"
+    ORDER ||--o| DISPUTE : "embeds dispute"
+    ORDER ||--o{ DISPUTE_NOTE : "embeds disputeNotes[]"
+    ORDER ||--o| BUYER_RATING : "embeds buyerRating"
+    ORDER ||--o{ PRODUCTION_TIMELINE_ENTRY : "embeds productionTimeline[]"
+    ORDER ||--o{ MESSAGE : "orderId"
+    USER ||--o{ MESSAGE : "senderId"
+    USER ||--o{ POST : "vendorId"
+    USER ||--o{ VENDOR_APPLICATION : "userId"
+    VENDOR_APPLICATION ||--o{ KYB_DOCUMENT : "embeds documents[]"
+    VENDOR_APPLICATION ||--o{ KYB_ACCESS_LOG : "applicationId (APPEND-ONLY guard)"
+    USER ||--o{ KYB_ACCESS_LOG : "adminId"
+    USER ||--o{ AUTH_TICKET : "userId"
+    USER ||--o{ STORED_UPLOAD : "ownerId"

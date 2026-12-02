@@ -1,0 +1,82 @@
+%% Simulated escrow, O2O PIN/QR verification, rating and disputes.
+%% Names are those in backend/services/orderService.js, backend/utils/pinVault.js, backend/models/Order.js
+%% and backend/config/constants.js (ESCROW, TRUST, ESCROW_STATUS, DISPUTE_RESOLUTIONS).
+%% Every money movement: order.save() (version-checked, ledger append-only guard) THEN wallet $inc.
+sequenceDiagram
+    autonumber
+    actor B as Buyer
+    participant API as Express API + orderService
+    participant L as orderMutex (per order)
+    participant DB as MongoDB (Order, User wallets)
+    actor V as Vendor
+    actor A as Admin
+
+    B->>API: POST /api/orders/:id/pay {card}
+    API->>L: fundEscrow
+    L->>L: mockPaymentGateway.charge (Luhn, expiry, CVV, test cards)
+    L->>DB: escrowLedger += ESCROW_DEPOSIT(agreedPrice), escrowHeld = 100%, ESCROW_LOCKED, IN_PROGRESS
+
+    V->>API: PATCH /api/orders/:id/production {status: MATERIAL_SOURCED}
+    V->>API: PATCH /api/orders/:id/production {status: IN_PRODUCTION}
+    API->>L: advanceProduction (strict PRODUCTION_FLOW order)
+    L->>DB: escrowLedger += ADVANCE_RELEASE(30%) to vendor, escrowHeld -= 30%, PARTIALLY_RELEASED
+    L->>DB: vendor walletBalance += 30%
+
+    V->>API: PATCH /api/orders/:id/production {status: READY_FOR_INSPECTION}
+    API->>L: generateNumericPin(6) via crypto.randomInt
+    L->>DB: o2oPin = sealPin(pin) AES-256-GCM (key from JWT_SECRET via HKDF), o2oAttempts = 0, AWAITING_O2O
+    API-->>B: o2o:ready {pin, qrDataUrl} to user_<buyerId> only
+    B->>API: GET /api/orders/:id/o2o (buyer only)
+    API-->>B: openPin -> PIN + QR code (JSON CUSTOMT_O2O)
+
+    V->>API: POST /api/orders/:id/o2o/verify {pin}
+    API->>L: verifyO2OPin
+    alt escrowStatus FROZEN (dispute open)
+        L-->>V: 423 ESCROW_FROZEN
+    else o2oAttempts >= 5
+        L-->>V: 429 O2O_PIN_LOCKED (even with the correct PIN)
+    else wrong PIN (timing-safe compare)
+        L->>DB: o2oAttempts + 1
+        L-->>B: o2o:failed-attempt {attemptsRemaining}
+        L-->>V: 400 O2O_PIN_INVALID {attemptsRemaining}
+    else correct PIN
+        L->>DB: escrowLedger += FINAL_RELEASE(escrowHeld) to vendor, escrowHeld = 0, FUNDS_RELEASED, COMPLETED, PIN removed
+        L->>DB: vendor walletBalance += 70%
+        L-->>B: order:completed (promptRating)
+    end
+    opt buyer regenerates the PIN
+        B->>API: POST /api/orders/:id/o2o/regenerate
+        API->>DB: new sealed PIN, o2oAttempts = 0 (old PIN invalid)
+    end
+    opt buyer approves without the PIN hand-over
+        B->>API: POST /api/orders/:id/o2o/approve
+        API->>DB: same FINAL_RELEASE path, o2oMethod BUYER_APPROVAL
+    end
+
+    B->>API: POST /api/orders/:id/rate {rating 1..5}
+    API->>DB: Order.exists(same buyer and vendor, counted rating within 30 days)?
+    alt repeat pair rating within 30 days
+        API->>DB: buyerRating stored, countedInTrust false, trustScore unchanged
+    else counted
+        API->>DB: trustScore = 0.7 x old + 0.3 x rating (EWMA), ratingCount + 1
+        API-->>V: vendor:trust-updated
+    end
+
+    B->>API: POST /api/orders/:id/dispute {category, description, desiredResolution}
+    Note over B,API: only while ESCROW_LOCKED or PARTIALLY_RELEASED, and IN_PROGRESS or AWAITING_O2O
+    API->>DB: escrowStatus FROZEN, orderStatus DISPUTED, previous statuses kept, politeness notes
+    API-->>V: dispute:raised (softened wording)
+    API-->>A: dispute:new
+    A->>API: POST /api/admin/orders/:id/resolve {resolution, vendorPercent?}
+    alt RELEASE_TO_VENDOR
+        API->>DB: DISPUTE_RELEASE(escrowHeld) to vendor, FUNDS_RELEASED, COMPLETED
+    else REFUND_BUYER
+        API->>DB: REFUND(escrowHeld) to buyer, REFUNDED
+    else SPLIT (vendorPercent 1..99)
+        API->>DB: DISPUTE_RELEASE(pct) to vendor + REFUND(rest) to buyer, SPLIT_SETTLED, COMPLETED
+    else RESUME_PRODUCTION
+        API->>DB: previous escrow status restored, back to IN_PRODUCTION if it was READY_FOR_INSPECTION (PIN cleared), no ledger entry
+    end
+    API->>DB: save, then wallet credits - ledger stays balanced (deposit = releases + refunds + held)
+    API-->>B: dispute:resolved
+    API-->>V: dispute:resolved
