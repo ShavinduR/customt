@@ -97,3 +97,71 @@ jobs:
       - run: npm run build
         env:
           VITE_API_URL: https://customt-api.onrender.com
+
+  ui-smoke:
+    name: UI smoke · Playwright (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      UI_SMOKE_EMAIL: buyer@customt.lk
+      UI_SMOKE_PASSWORD: Demo@12345
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - name: Start the API with the demo accounts (local MongoDB)
+        working-directory: backend
+        env:
+          MONGO_URI: mongodb://localhost:27017/customt_ui_smoke
+          JWT_SECRET: ci-ui-smoke-only-secret-0123456789abcdef0123456789
+          NODE_ENV: development
+          PORT: '5000'
+          CLIENT_URL: http://localhost:4173
+          PUBLIC_API_URL: http://localhost:5000
+          SEED_DEMO_PASSWORD: Demo@12345
+        run: |
+          npm ci
+          npm run seed
+          node server.js > server.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:5000/api/health >/dev/null && break; sleep 1; done
+          curl -sf http://localhost:5000/api/health
+      - name: Build and serve the frontend
+        working-directory: frontend
+        env:
+          VITE_API_URL: http://localhost:5000
+        run: |
+          npm ci
+          npm run build
+          npx vite preview --port 4173 --strictPort > preview.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:4173/ >/dev/null && break; sleep 1; done
+      - name: Install Chromium for Playwright
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: UI smoke test
+        working-directory: frontend
+        run: npm run test:ui
+      - name: Upload failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-smoke-results
+          path: frontend/test-results/
+          if-no-files-found: ignore
+      - name: API log
+        if: failure()
+        run: tail -n 80 backend/server.log || true
