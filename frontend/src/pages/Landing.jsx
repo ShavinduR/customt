@@ -88,8 +88,8 @@ const STEPS = [
     text: 'Your design becomes a precise quotation. Verified local printers bid live for 24 hours and are ranked on price, rating and delivery time.',
   },
   {
-    title: 'Pay safely',
-    text: 'You pay into escrow. The printer gets 30% when printing starts and the rest only after you check the shirts and share your PIN.',
+    title: 'Pay in two stages',
+    text: 'You pay into escrow. The printer gets 30% when printing starts and the remaining 70% after you check the shirts and share your PIN.',
   },
 ];
 
@@ -108,7 +108,7 @@ const FAQ = [
   ['Do I need design skills?', 'No. Type your text, upload your logo and drag it on the shirt. One-click placements put a logo on the left chest or across the back at the right size.'],
   ['Who are the printers?', 'Local printing businesses that applied to sell on CustomT and passed a business check (BR, owner NIC, utility bill and invoices) by an administrator.'],
   ['What if the shirts are wrong?', 'Do not share your PIN. Open a dispute instead: the final payment stays frozen in escrow while an administrator mediates a reprint, a partial refund or a full refund.'],
-  ['Is there a minimum order?', 'Yes, a small minimum per order so printers can quote fairly. The design studio shows it while you enter sizes.'],
+  ['Is there a minimum order?', 'Yes, 20 pieces per order. The design studio shows the total while you enter sizes.'],
 ];
 
 function HeroMockup() {
@@ -160,15 +160,6 @@ function HeroMockup() {
           </div>
         </div>
       </div>
-      <div className="absolute -left-3 -top-4 flex items-center gap-2 rounded-xl border border-[#e4dccb] bg-white px-3 py-2 text-sm shadow-lg">
-        <span className="relative flex h-2.5 w-2.5">
-          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
-        </span>
-        <span>
-          <strong className="text-ink">5 printers</strong> <span className="text-[#5d6675]">bidding now</span>
-        </span>
-      </div>
     </div>
   );
 }
@@ -184,7 +175,7 @@ export default function Landing() {
           <nav className="hidden items-center gap-7 text-sm font-medium text-[#5d6675] md:flex" aria-label="Sections">
             <a href="#how" className="hover:text-ink">How it works</a>
             <a href="#studio" className="hover:text-ink">Design studio</a>
-            <a href="#safe" className="hover:text-ink">Why it&apos;s safe</a>
+            <a href="#safe" className="hover:text-ink">Payment</a>
             <a href="#printers" className="hover:text-ink">For printers</a>
           </nav>
           <div className="flex items-center gap-2">
@@ -207,8 +198,8 @@ export default function Landing() {
             Design your shirt. Let printers <span className="text-brand-600">compete</span> for your order.
           </h1>
           <p className="mt-6 max-w-xl text-lg leading-relaxed text-[#5d6675]">
-            No more WhatsApp screenshots and bank transfers to strangers. Design it here, verified local printers bid for the job, and your money stays in
-            escrow until you have checked the shirts.
+            Design the order here, and print shops verified by CustomT send quotes for it. Payment is held in escrow and released in two stages: 30% when
+            printing starts and 70% after you have checked the shirts.
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-3">
             <Link
@@ -240,8 +231,8 @@ export default function Landing() {
       {/* How it works */}
       <section id="how" className="scroll-mt-20 border-t border-[#e4dccb] px-4 py-20 sm:px-6">
         <div className="mx-auto max-w-7xl">
-          <h2 className="font-serif text-4xl font-extrabold">Three steps, no chasing</h2>
-          <p className="mt-3 max-w-2xl text-[#5d6675]">From the first idea to shirts in your hands, every step is clear, compared and protected.</p>
+          <h2 className="font-serif text-4xl font-extrabold">How it works</h2>
+          <p className="mt-3 max-w-2xl text-[#5d6675]">Three steps from the design to the finished shirts.</p>
           <div className="mt-10 grid gap-5 md:grid-cols-3">
             {STEPS.map((s, i) => (
               <article key={s.title} className="rounded-2xl border border-[#e4dccb] bg-[#fffdf8] p-7">
@@ -301,9 +292,9 @@ export default function Landing() {
       {/* Escrow */}
       <section id="safe" className="scroll-mt-20 px-4 py-20 sm:px-6">
         <div className="mx-auto max-w-7xl">
-          <h2 className="font-serif text-4xl font-extrabold">Why your money is safe</h2>
+          <h2 className="font-serif text-4xl font-extrabold">How payment works</h2>
           <p className="mt-3 max-w-2xl text-[#5d6675]">
-            CustomT holds the payment, not the printer. You meet the printer to check the shirts, and the final payment only moves when you are happy.
+            CustomT holds the payment, not the printer. You meet the printer to check the shirts, and the final 70% is released when you share your PIN.
           </p>
           <ol className="mt-9 flex flex-wrap gap-2.5">
             {ESCROW_FLOW.map((step, i) => (
@@ -314,9 +305,9 @@ export default function Landing() {
           </ol>
           <div className="mt-10 grid gap-5 md:grid-cols-3">
             {[
-              [Lock, 'Escrow, not trust', 'Your full payment is held by CustomT. Nobody can take it and disappear.'],
-              [KeyRound, 'Your PIN releases it', 'A one-time PIN that only you hold. Share it only when the shirts are right.'],
-              [ShieldCheck, 'Disputes are mediated', 'Something wrong? The payment is frozen while an administrator helps settle it fairly.'],
+              [Lock, 'Held in escrow', 'The agreed price is paid to CustomT, which releases it to the printer in two stages.'],
+              [KeyRound, 'Your PIN releases the 70%', 'A one-time 6-digit PIN that only you see. Share it when you have checked the shirts.'],
+              [ShieldCheck, 'Disputes', 'If something is wrong, you can raise a dispute. The held amount stays held until an administrator decides.'],
             ].map(([Icon, title, text]) => (
               <div key={title} className="rounded-2xl border-l-4 border-emerald-600 bg-[#e5f3e6] p-6">
                 <Icon className="h-5 w-5 text-emerald-700" />
@@ -332,9 +323,9 @@ export default function Landing() {
       <section id="printers" className="scroll-mt-20 bg-ink px-4 py-20 text-white sm:px-6">
         <div className="mx-auto grid max-w-7xl gap-10 lg:grid-cols-2 lg:items-center">
           <div>
-            <h2 className="font-serif text-4xl font-extrabold">Printers: win fair work, get paid</h2>
+            <h2 className="font-serif text-4xl font-extrabold">For print shops</h2>
             <p className="mt-3 max-w-xl text-white/70">
-              Clear orders with exact sizes and print-ready files, a fair live auction, and an advance as soon as you start printing.
+              Orders with exact sizes and print-ready files, a live auction in which you see only your own rank, and 30% of the price when you start printing.
             </p>
             <Link to="/register" className="mt-8 inline-flex items-center gap-2 rounded-xl bg-gold px-6 py-3.5 font-bold text-ink transition hover:-translate-y-0.5">
               <Store className="h-4 w-4" /> Join as a printer
@@ -342,10 +333,10 @@ export default function Landing() {
           </div>
           <ul className="grid gap-4 sm:grid-cols-2">
             {[
-              [Gavel, 'Fair auctions', 'You see your own rank, never other bids. Last-minute sniping is blocked.'],
-              [Users, 'Real buyers', 'Schools, companies, clubs and events with confirmed quantities.'],
-              [FileArchive, 'No guessing', 'Spec sheet with sizes in cm and 300 DPI print files for every side.'],
-              [ShieldCheck, 'Paid on time', '30% when you start printing, the rest when the buyer confirms.'],
+              [Gavel, 'Rank-only auctions', 'You see your own rank, not other bids. A bid in the last 2 minutes extends the auction by 5 minutes.'],
+              [Users, 'Fixed quantities', 'Each request states the quantity per size, at least 20 pieces.'],
+              [FileArchive, 'Specification sheet', 'Sizes in cm and 300 DPI print files for every side, provided once the buyer has paid into escrow.'],
+              [ShieldCheck, 'Two-stage payment', '30% when you start printing, 70% when the buyer confirms the inspection with the PIN.'],
             ].map(([Icon, title, text]) => (
               <li key={title} className="rounded-2xl border border-white/10 bg-white/5 p-5">
                 <Icon className="h-5 w-5 text-gold" />

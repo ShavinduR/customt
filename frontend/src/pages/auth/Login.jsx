@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { LogIn, Mail } from 'lucide-react';
 import { roleHome, useAuth } from '../../context/AuthContext';
 import AuthShell from './AuthShell';
+import LoginExplainer from './LoginExplainer';
 import FacebookButton from '../../components/auth/FacebookButton';
 import PasswordInput from '../../components/auth/PasswordInput';
 import WakingNotice from '../../components/auth/WakingNotice';
@@ -55,7 +56,7 @@ export default function Login() {
   };
 
   return (
-    <AuthShell title="Sign in to CustomT" subtitle="Welcome back. Your auctions and orders are waiting.">
+    <AuthShell title="Sign in to CustomT" subtitle="Welcome back. Your auctions and orders are waiting." below={<LoginExplainer />}>
       {notice && !location.state?.notice && (
         <Alert tone="warning" className="mb-4">
           {notice}
