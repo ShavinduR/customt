@@ -5,6 +5,7 @@ import { authApi } from '../../api/client';
 import { roleHome, useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import AuthShell from './AuthShell';
+import { takeReturnPath } from '../../utils/returnPath';
 import { Alert, Button, ErrorList, Field, Input, Spinner } from '../../components/ui';
 import { FacebookLogo } from '../../components/auth/FacebookButton';
 
@@ -50,7 +51,7 @@ export default function FacebookComplete() {
     try {
       const res = await completeFacebookSignup({ ticket, name: name.trim(), phone: phone.trim() });
       toast.success(res.message, { title: 'Account created' });
-      navigate(roleHome(res.user.role), { replace: true });
+      navigate(takeReturnPath() || roleHome(res.user.role), { replace: true });
     } catch (err) {
       setError(err);
     } finally {
@@ -78,10 +79,10 @@ export default function FacebookComplete() {
               <p className="truncate text-slate-500">{preview.email}</p>
             </div>
           </div>
-          <Field label="Full name" required error={nameError}>
+          <Field label="Full name" htmlFor="facebook-name" required error={nameError}>
             <Input icon={User} autoComplete="name" value={name} maxLength={100} onChange={(e) => setName(e.target.value)} invalid={Boolean(nameError)} />
           </Field>
-          <Field label="Phone" required error={phoneError} hint="Never shown to other users.">
+          <Field label="Phone" htmlFor="facebook-phone" required error={phoneError} hint="Never shown to other users.">
             <Input icon={Phone} type="tel" autoComplete="tel" placeholder="+94 77 123 4567" value={phone} onChange={(e) => setPhone(e.target.value)} invalid={Boolean(phoneError)} />
           </Field>
           <ErrorList error={error} />

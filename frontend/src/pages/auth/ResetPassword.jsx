@@ -1,31 +1,34 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { CheckCircle2, Circle, Eye, EyeOff, KeyRound, Lock } from 'lucide-react';
+import { KeyRound } from 'lucide-react';
 import { authApi } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import AuthShell from './AuthShell';
-import { Alert, Button, ErrorList, Field, Input, cx } from '../../components/ui';
-
-const CHECKS = [
-  { label: '8 to 64 characters', test: (p) => p.length >= 8 && p.length <= 64 },
-  { label: 'At least one letter', test: (p) => /[A-Za-z]/.test(p) },
-  { label: 'At least one number', test: (p) => /\d/.test(p) },
-];
+import PasswordInput from '../../components/auth/PasswordInput';
+import PasswordChecklist, { passwordMeetsRules } from '../../components/auth/PasswordChecklist';
+import WakingNotice from '../../components/auth/WakingNotice';
+import { useServerWarmup, useSlowRequest } from '../../hooks/useServerWarmup';
+import { Alert, Button, ErrorList, Field } from '../../components/ui';
 
 export default function ResetPassword() {
   const [params] = useSearchParams();
-  const token = params.get('token') || '';
+  // Read the token once, then take it out of the address bar and history (it works like a password for 15 minutes).
+  const [token] = useState(() => params.get('token') || '');
+  useEffect(() => {
+    if (params.has('token')) window.history.replaceState(window.history.state, '', '/reset-password');
+  }, [params]);
   const navigate = useNavigate();
   const { user, logout } = useAuth();
 
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [touched, setTouched] = useState(false);
+  const slow = useSlowRequest(busy);
+  useServerWarmup();
 
-  const passes = CHECKS.every((c) => c.test(password));
+  const passes = passwordMeetsRules(password);
   const matches = password === confirm;
   const linkProblem = error && ['RESET_TOKEN_INVALID', 'RESET_TOKEN_EXPIRED'].includes(error.code);
 
@@ -63,50 +66,12 @@ export default function ResetPassword() {
   return (
     <AuthShell title="Choose a new password" subtitle="Your new password replaces the old one and signs you out on every device.">
       <form onSubmit={submit} className="space-y-4" noValidate>
-        <Field label="New password" htmlFor="new-password">
-          <div className="relative">
-            <Input
-              id="new-password"
-              icon={Lock}
-              type={show ? 'text' : 'password'}
-              autoComplete="new-password"
-              autoFocus
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              invalid={touched && !passes}
-              className="pr-10"
-            />
-            <button
-              type="button"
-              onClick={() => setShow((v) => !v)}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-600"
-              aria-label={show ? 'Hide password' : 'Show password'}
-            >
-              {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            </button>
-          </div>
+        <Field label="New password" htmlFor="new-password" error={touched && !passes ? 'The password does not meet the rules below' : null}>
+          <PasswordInput autoComplete="new-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} aria-describedby="new-password-rules" />
         </Field>
-        <ul className="grid gap-1 text-sm" aria-label="Password requirements">
-          {CHECKS.map((c) => {
-            const ok = c.test(password);
-            return (
-              <li key={c.label} className={cx('flex items-center gap-2', ok ? 'text-emerald-700' : 'text-slate-500')}>
-                {ok ? <CheckCircle2 className="h-4 w-4" /> : <Circle className="h-4 w-4" />}
-                {c.label}
-              </li>
-            );
-          })}
-        </ul>
+        <PasswordChecklist id="new-password-rules" password={password} />
         <Field label="Confirm new password" htmlFor="confirm-password" error={touched && !matches ? 'Passwords do not match' : null}>
-          <Input
-            id="confirm-password"
-            icon={KeyRound}
-            type={show ? 'text' : 'password'}
-            autoComplete="new-password"
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            invalid={touched && !matches}
-          />
+          <PasswordInput autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
         </Field>
 
         {linkProblem ? (
@@ -119,6 +84,7 @@ export default function ResetPassword() {
           <ErrorList error={error} />
         )}
 
+        <WakingNotice show={slow} />
         <Button type="submit" size="lg" className="w-full" icon={KeyRound} loading={busy}>
           Reset password
         </Button>

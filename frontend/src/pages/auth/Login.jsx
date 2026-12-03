@@ -1,9 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Lock, LogIn, Mail } from 'lucide-react';
+import { LogIn, Mail } from 'lucide-react';
 import { roleHome, useAuth } from '../../context/AuthContext';
 import AuthShell from './AuthShell';
 import FacebookButton from '../../components/auth/FacebookButton';
+import PasswordInput from '../../components/auth/PasswordInput';
+import WakingNotice from '../../components/auth/WakingNotice';
+import { useServerWarmup, useSlowRequest } from '../../hooks/useServerWarmup';
+import { safeReturnPath } from '../../utils/returnPath';
 import { Alert, Button, ErrorList, Field, Input } from '../../components/ui';
 
 /** Messages for ?oauthError=… set by the API after a Facebook sign-in attempt. */
@@ -20,21 +24,21 @@ const OAUTH_ERRORS = {
   account_unavailable: 'This account is not available.',
 };
 
-const DEMO_ACCOUNTS = [
-  { label: 'Buyer', email: 'buyer@customt.lk', password: 'Demo@12345' },
-  { label: 'Vendor', email: 'vendor1@customt.lk', password: 'Demo@12345' },
-  { label: 'Admin', email: 'admin@customt.lk', password: 'Admin@12345' },
-];
-
 export default function Login() {
-  const { login } = useAuth();
+  const { login, sessionNotice, clearSessionNotice } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const oauthError = OAUTH_ERRORS[searchParams.get('oauthError')] || (searchParams.get('oauthError') ? OAUTH_ERRORS.facebook_error : null);
-  const [form, setForm] = useState({ email: '', password: '' });
+  const from = safeReturnPath(location.state?.from);
+  const [form, setForm] = useState({ email: location.state?.email || '', password: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const slow = useSlowRequest(busy);
+  useServerWarmup();
+  // Keep the "why you were signed out" notice for this visit only.
+  const [notice] = useState(sessionNotice);
+  useEffect(() => clearSessionNotice, [clearSessionNotice]);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -42,8 +46,7 @@ export default function Login() {
     setError(null);
     try {
       const res = await login(form.email.trim(), form.password);
-      const from = location.state?.from;
-      navigate(from && from !== '/login' ? from : roleHome(res.user.role), { replace: true });
+      navigate(from || roleHome(res.user.role), { replace: true });
     } catch (err) {
       setError(err);
     } finally {
@@ -53,6 +56,11 @@ export default function Login() {
 
   return (
     <AuthShell title="Sign in to CustomT" subtitle="Welcome back. Your auctions and orders are waiting.">
+      {notice && !location.state?.notice && (
+        <Alert tone="warning" className="mb-4">
+          {notice}
+        </Alert>
+      )}
       {location.state?.notice && (
         <Alert tone="success" className="mb-4">
           {location.state.notice}
@@ -63,28 +71,32 @@ export default function Login() {
           {oauthError}
         </Alert>
       )}
-      <FacebookButton />
+      <FacebookButton returnTo={from} />
       <form onSubmit={submit} className="space-y-4" noValidate>
         <Field label="Email" htmlFor="email">
-          <Input id="email" icon={Mail} type="email" autoComplete="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} required />
-        </Field>
-        <Field label="Password" htmlFor="password">
           <Input
-            id="password"
-            icon={Lock}
-            type="password"
-            autoComplete="current-password"
-            value={form.password}
-            onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
+            icon={Mail}
+            type="email"
+            inputMode="email"
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            className="h-11 sm:h-10"
+            value={form.email}
+            onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
             required
           />
         </Field>
+        <Field label="Password" htmlFor="password">
+          <PasswordInput autoComplete="current-password" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} required />
+        </Field>
         <div className="-mt-2 text-right">
-          <Link to="/forgot-password" className="text-sm font-medium text-brand-700 hover:underline">
+          <Link to="/forgot-password" state={{ email: form.email.trim() }} className="inline-flex min-h-11 items-center text-sm font-medium text-brand-700 hover:underline sm:min-h-0">
             Forgot password?
           </Link>
         </div>
         <ErrorList error={error} />
+        <WakingNotice show={slow} />
         <Button type="submit" size="lg" className="w-full" icon={LogIn} loading={busy} disabled={!form.email || !form.password}>
           Sign in
         </Button>
@@ -92,26 +104,10 @@ export default function Login() {
 
       <p className="mt-6 text-center text-sm text-slate-600">
         New to CustomT?{' '}
-        <Link to="/register" className="font-semibold text-brand-700 hover:underline">
+        <Link to="/register" state={{ from, email: form.email.trim() }} className="font-semibold text-brand-700 hover:underline">
           Create an account
         </Link>
       </p>
-
-      <div className="mt-8 rounded-xl border border-dashed border-slate-300 p-4">
-        <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Demo accounts (after running the seed script)</p>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {DEMO_ACCOUNTS.map((a) => (
-            <button
-              key={a.email}
-              type="button"
-              onClick={() => setForm({ email: a.email, password: a.password })}
-              className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 hover:border-brand-300 hover:text-brand-700"
-            >
-              {a.label}
-            </button>
-          ))}
-        </div>
-      </div>
     </AuthShell>
   );
 }

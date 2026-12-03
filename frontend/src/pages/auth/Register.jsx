@@ -1,13 +1,17 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Lock, Mail, Phone, ShieldCheck, Store, User, UserPlus } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Mail, Phone, ShieldCheck, Store, User, UserPlus } from 'lucide-react';
 import { roleHome, useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import AuthShell from './AuthShell';
 import FacebookButton from '../../components/auth/FacebookButton';
+import PasswordInput from '../../components/auth/PasswordInput';
+import PasswordChecklist, { passwordMeetsRules } from '../../components/auth/PasswordChecklist';
+import WakingNotice from '../../components/auth/WakingNotice';
+import { useServerWarmup, useSlowRequest } from '../../hooks/useServerWarmup';
+import { safeReturnPath } from '../../utils/returnPath';
 import { Alert, Button, ErrorList, Field, Input } from '../../components/ui';
 
-const PASSWORD_RULE = /^(?=.*[A-Za-z])(?=.*\d).{8,64}$/;
 const EMAIL_RULE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RULE = /^\+?[0-9][0-9\s-]{6,18}$/;
 
@@ -18,7 +22,7 @@ function validate(f) {
   if (f.name.trim().length < 2) errors.name = 'Please enter your full name';
   if (!EMAIL_RULE.test(f.email.trim())) errors.email = 'Enter a valid email address';
   if (!PHONE_RULE.test(f.phone.trim())) errors.phone = 'Enter a valid phone number, e.g. +94771234567';
-  if (!PASSWORD_RULE.test(f.password)) errors.password = '8-64 characters with at least one letter and one number';
+  if (!passwordMeetsRules(f.password)) errors.password = '8-64 characters with at least one letter and one number';
   if (f.confirmPassword !== f.password) errors.confirmPassword = 'Passwords do not match';
   return errors;
 }
@@ -31,10 +35,16 @@ export default function Register() {
   const { register } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
-  const [form, setForm] = useState(EMPTY);
+  const location = useLocation();
+  const from = safeReturnPath(location.state?.from);
+  const [form, setForm] = useState(() => ({ ...EMPTY, email: location.state?.email || '' }));
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  // A sign-up that timed out may still have been created on the server (it was waking up).
+  const timedOut = useRef(false);
+  const slow = useSlowRequest(busy);
+  useServerWarmup();
 
   const errors = validate(form);
   const show = (key) => (touched ? errors[key] : null);
@@ -49,33 +59,55 @@ export default function Register() {
     try {
       const res = await register({ name: form.name.trim(), email: form.email.trim(), phone: form.phone.trim(), password: form.password });
       toast.success(res.message, { title: 'Account created', duration: 8000 });
-      navigate(roleHome(res.user.role), { replace: true });
+      navigate(from || roleHome(res.user.role), { replace: true });
     } catch (err) {
-      setError(err);
+      if (err.status === 409 && timedOut.current) {
+        setError(
+          new Error(
+            'An account with this e-mail already exists. Your previous attempt probably finished after the page stopped waiting, so try signing in with the same e-mail and password.'
+          )
+        );
+      } else {
+        setError(err);
+      }
+      if (err.status === undefined) timedOut.current = true;
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <AuthShell title="Create your CustomT account" subtitle="Design custom apparel, get competing quotes and pay safely through escrow." wide>
-      <FacebookButton label="Sign up with Facebook" />
+    <AuthShell title="Create your CustomT account" subtitle="Design custom apparel, compare quotes from verified local printers and pay through an escrow account." wide>
+      <FacebookButton label="Sign up with Facebook" returnTo={from} />
       <form onSubmit={submit} className="space-y-4" noValidate>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Full name" required error={show('name')} className="sm:col-span-2">
-            <Input icon={User} autoComplete="name" value={form.name} onChange={set('name')} invalid={Boolean(show('name'))} />
+          <Field label="Full name" htmlFor="register-name" required error={show('name')} className="sm:col-span-2">
+            <Input icon={User} autoComplete="name" className="h-11 sm:h-10" value={form.name} onChange={set('name')} />
           </Field>
-          <Field label="Email" required error={show('email')}>
-            <Input icon={Mail} type="email" autoComplete="email" value={form.email} onChange={set('email')} invalid={Boolean(show('email'))} />
+          <Field label="Email" htmlFor="register-email" required error={show('email')}>
+            <Input
+              icon={Mail}
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              autoCapitalize="none"
+              spellCheck={false}
+              className="h-11 sm:h-10"
+              value={form.email}
+              onChange={set('email')}
+            />
           </Field>
-          <Field label="Phone" required error={show('phone')}>
-            <Input icon={Phone} type="tel" autoComplete="tel" placeholder="+94 77 123 4567" value={form.phone} onChange={set('phone')} invalid={Boolean(show('phone'))} />
+          <Field label="Phone" htmlFor="register-phone" required error={show('phone')}>
+            <Input icon={Phone} type="tel" autoComplete="tel" placeholder="+94 77 123 4567" className="h-11 sm:h-10" value={form.phone} onChange={set('phone')} />
           </Field>
-          <Field label="Password" required error={show('password')} hint="At least 8 characters, including a letter and a number">
-            <Input icon={Lock} type="password" autoComplete="new-password" value={form.password} onChange={set('password')} invalid={Boolean(show('password'))} />
-          </Field>
-          <Field label="Confirm password" required error={show('confirmPassword')}>
-            <Input icon={Lock} type="password" autoComplete="new-password" value={form.confirmPassword} onChange={set('confirmPassword')} invalid={Boolean(show('confirmPassword'))} />
+          <div>
+            <Field label="Password" htmlFor="register-password" required error={show('password')}>
+              <PasswordInput autoComplete="new-password" value={form.password} onChange={set('password')} aria-describedby="register-password-rules" />
+            </Field>
+            <PasswordChecklist id="register-password-rules" password={form.password} className="mt-2" />
+          </div>
+          <Field label="Confirm password" htmlFor="register-confirm" required error={show('confirmPassword')}>
+            <PasswordInput autoComplete="new-password" value={form.confirmPassword} onChange={set('confirmPassword')} />
           </Field>
         </div>
 
@@ -86,6 +118,7 @@ export default function Register() {
 
         {touched && Object.keys(errors).length > 0 && <Alert tone="warning">Please fix the highlighted fields.</Alert>}
         <ErrorList error={error} />
+        <WakingNotice show={slow} />
         <Button type="submit" size="lg" className="w-full" icon={UserPlus} loading={busy}>
           Create account
         </Button>
@@ -96,7 +129,7 @@ export default function Register() {
 
       <p className="mt-6 text-center text-sm text-slate-600">
         Already have an account?{' '}
-        <Link to="/login" className="font-semibold text-brand-700 hover:underline">
+        <Link to="/login" state={{ from, email: form.email.trim() }} className="font-semibold text-brand-700 hover:underline">
           Sign in
         </Link>
       </p>

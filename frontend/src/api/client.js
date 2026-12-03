@@ -38,7 +38,7 @@ export function setUnauthorizedHandler(fn) {
 
 http.interceptors.request.use((config) => {
   const token = tokenStore.get();
-  if (token) config.headers.Authorization = `Bearer ${token}`;
+  if (token && !config.headers.Authorization) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
 
@@ -79,21 +79,29 @@ http.interceptors.response.use(
     normalized.status = status;
     normalized.code = data.code;
     normalized.details = data.details;
-    if (status === 401 && unauthorizedHandler && !error.config?.skipAuthRedirect) unauthorizedHandler();
+    if (status === 401 && unauthorizedHandler && !error.config?.skipAuthRedirect) unauthorizedHandler(normalized);
     return Promise.reject(normalized);
   }
 );
 
 const unwrap = (promise) => promise.then((res) => res.data);
 
+// Sign-in requests may reach a server that is still waking up (up to about a minute), so they wait longer.
+const AUTH_WRITE = { skipAuthRedirect: true, timeout: 70000 };
+
+/** Wakes the API early (e.g. when a sign-in page opens). Never throws. */
+export const pingServer = () => http.get('/health', { retry: false, timeout: 70000, skipAuthRedirect: true }).catch(() => null);
+
 export const authApi = {
-  register: (payload) => unwrap(http.post('/auth/register', payload, { skipAuthRedirect: true })),
-  login: (payload) => unwrap(http.post('/auth/login', payload, { skipAuthRedirect: true })),
+  register: (payload) => unwrap(http.post('/auth/register', payload, AUTH_WRITE)),
+  login: (payload) => unwrap(http.post('/auth/login', payload, AUTH_WRITE)),
+  /** Ends every session of this account on the server (all devices). The token is passed in because the caller clears it straight away. */
+  logout: (token) => unwrap(http.post('/auth/logout', null, { skipAuthRedirect: true, retry: false, headers: { Authorization: `Bearer ${token}` } })),
   me: (options) => unwrap(http.get('/auth/me', options)),
   updateMe: (payload) => unwrap(http.patch('/auth/me', payload)),
   changePassword: (payload) => unwrap(http.patch('/auth/me/password', payload)),
-  forgotPassword: (email) => unwrap(http.post('/auth/forgot-password', { email }, { skipAuthRedirect: true })),
-  resetPassword: (token, password) => unwrap(http.post('/auth/reset-password', { token, password }, { skipAuthRedirect: true })),
+  forgotPassword: (email) => unwrap(http.post('/auth/forgot-password', { email }, AUTH_WRITE)),
+  resetPassword: (token, password) => unwrap(http.post('/auth/reset-password', { token, password }, AUTH_WRITE)),
   // Facebook Login
   exchange: (code) => unwrap(http.post('/auth/exchange', { code }, { skipAuthRedirect: true })),
   facebookSignup: (ticket) => unwrap(http.get('/auth/facebook/signup', { params: { ticket }, skipAuthRedirect: true })),

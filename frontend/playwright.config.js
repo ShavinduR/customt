@@ -6,6 +6,9 @@ export default defineConfig({
   testDir: './tests/ui',
   testMatch: '*.spec.js',
   timeout: 90 * 1000,
+  // The tests share seeded accounts (and sign them out), so they run one at a time.
+  workers: 1,
+  fullyParallel: false,
   retries: process.env.CI ? 1 : 0,
   reporter: [['list']],
   use: {

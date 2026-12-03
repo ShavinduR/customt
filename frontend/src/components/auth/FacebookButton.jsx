@@ -2,6 +2,7 @@ import { useCatalog } from '../../context/CatalogContext';
 import { facebookLoginUrl } from '../../api/client';
 import { cx } from '../ui';
 import { isNativeApp } from '../../native/platform';
+import { rememberReturnPath } from '../../utils/returnPath';
 
 function FacebookLogo({ className }) {
   return (
@@ -15,7 +16,8 @@ function FacebookLogo({ className }) {
  * "Continue with Facebook": a plain link to the API, which runs the OAuth flow server-side.
  * No Facebook script is loaded in the page. Hidden when Facebook Login isn't configured on the server.
  */
-export default function FacebookButton({ label = 'Continue with Facebook', className }) {
+/** `returnTo`: the in-app page to open after signing in (kept in this tab's sessionStorage during the redirect). */
+export default function FacebookButton({ label = 'Continue with Facebook', className, returnTo }) {
   // Facebook's sign-in page would return to the browser, not to the Android app, so the app offers e-mail
   // sign-in only (a Facebook-linked account can add a password on the website's Account page).
   const { catalog } = useCatalog();
@@ -24,6 +26,7 @@ export default function FacebookButton({ label = 'Continue with Facebook', class
     <>
       <a
         href={facebookLoginUrl()}
+        onClick={() => rememberReturnPath(returnTo)}
         className={cx(
           'flex h-11 w-full items-center justify-center gap-2.5 rounded-lg bg-[#1877F2] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#166FE5] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1877F2] focus-visible:ring-offset-2',
           className

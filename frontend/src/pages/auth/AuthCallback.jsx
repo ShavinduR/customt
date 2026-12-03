@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { roleHome, useAuth } from '../../context/AuthContext';
 import AuthShell from './AuthShell';
+import { takeReturnPath } from '../../utils/returnPath';
 import { Alert, Spinner } from '../../components/ui';
 
 /**
@@ -25,7 +26,7 @@ export default function AuthCallback() {
       return;
     }
     exchangeLoginCode(code)
-      .then((res) => navigate(roleHome(res.user.role), { replace: true }))
+      .then((res) => navigate(takeReturnPath() || roleHome(res.user.role), { replace: true }))
       .catch((err) => setError(err.message));
   }, [params, exchangeLoginCode, navigate]);
 
