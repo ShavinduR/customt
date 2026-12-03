@@ -21,6 +21,11 @@ the environment variables below differ.
 | `AUCTION_SCHEDULER_INTERVAL_MS` | `10000` | `5000` | How often expired auctions are closed. |
 | `MOCK_GATEWAY_LATENCY_MS` | `800` | `800` | Simulated payment gateway delay. |
 | `ALLOW_BID_PRICE_INCREASE` | `false` | `false` (do not change) | Re-bids may only keep or lower the price. |
+| `AUTH_RATE_LIMIT_IP` | `300` | `600` | Sign-in, sign-up and password-reset requests per IP per window. In a lab every participant shares one public IP. |
+| `AUTH_RATE_LIMIT_ACCOUNT` | `10` | `10` | Failed sign-in (or password-change) attempts per account per window. Successful sign-ins do not count. |
+| `AUTH_RATE_LIMIT_WINDOW_MIN` | `15` | `15` | Length of the auth rate-limit window in minutes. |
+| `API_RATE_LIMIT_PER_MIN` | `600` | `3000` | All `/api` requests per IP per minute (shared by everyone behind the lab's IP). |
+| `JWT_EXPIRES_IN` | `24h` | `24h` | Session length. Sessions also end on the server when the user signs out. |
 
 Notes:
 

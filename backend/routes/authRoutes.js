@@ -5,6 +5,7 @@ const { User } = require('../models');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const { signToken, protect } = require('../middleware/auth');
+const { config } = require('../config/env');
 const { ROLES, PRINT_TYPES } = require('../config/constants');
 const realtime = require('../services/realtime');
 const { requestPasswordReset, userFromResetToken } = require('../services/passwordReset');
@@ -13,21 +14,54 @@ const { containsContactInfo } = require('../utils/contactFilter');
 
 const router = express.Router();
 
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 50,
+// ───────────────────────────── Rate limits ─────────────────────────────
+// Two layers (config/env.js: AUTH_RATE_LIMIT_ACCOUNT, AUTH_RATE_LIMIT_IP, AUTH_RATE_LIMIT_WINDOW_MIN):
+//  - per IP, generous (default 300 per 15 min): a lab or office shares one public IP address;
+//  - per account, strict (default 10 FAILED attempts per 15 min): stops password guessing against one
+//    account from any number of IPs. Successful sign-ins do not count, so a user is never locked out by
+//    signing in often.
+const { authPerAccount, authPerIp, authWindowMinutes } = config.rateLimits;
+const AUTH_WINDOW_MS = authWindowMinutes * 60 * 1000;
+const tooMany = (message, code = 'AUTH_RATE_LIMIT') => ({ success: false, code, message });
+const normalisedEmail = (req) => String(req.body?.email || '').toLowerCase().trim();
+
+const authIpLimiter = rateLimit({
+  windowMs: AUTH_WINDOW_MS,
+  limit: authPerIp,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
-  message: { success: false, message: 'Too many attempts. Please try again in a few minutes.' },
+  message: tooMany(`Too many attempts from this network. Please try again in ${authWindowMinutes} minutes.`),
 });
 
-// Reset e-mails are expensive and could be used to flood an inbox, so they get a tighter budget.
+const loginAccountLimiter = rateLimit({
+  windowMs: AUTH_WINDOW_MS,
+  limit: authPerAccount,
+  skipSuccessfulRequests: true,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (req) => `login:${normalisedEmail(req)}`,
+  message: tooMany(`Too many failed sign-in attempts for this account. Please wait ${authWindowMinutes} minutes, or reset your password.`, 'AUTH_ACCOUNT_RATE_LIMIT'),
+});
+
+// Changing the password needs the current one: limit failed guesses per account, like sign-in.
+const passwordChangeLimiter = rateLimit({
+  windowMs: AUTH_WINDOW_MS,
+  limit: authPerAccount,
+  skipSuccessfulRequests: true,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (req) => `password:${req.user._id}`,
+  message: tooMany(`Too many failed attempts. Please wait ${authWindowMinutes} minutes and try again.`, 'AUTH_ACCOUNT_RATE_LIMIT'),
+});
+
+// Reset e-mails could be used to flood an inbox: at most 5 per e-mail address per window (plus the per-IP limit).
 const resetRequestLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
+  windowMs: AUTH_WINDOW_MS,
   limit: 5,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
-  message: { success: false, message: 'Too many reset requests. Please wait 15 minutes and try again.' },
+  keyGenerator: (req) => `reset:${normalisedEmail(req)}`,
+  message: tooMany(`Too many reset requests for this e-mail. Please wait ${authWindowMinutes} minutes and try again.`),
 });
 
 // bcrypt hash (cost 12) of a random string; used only to equalise login timing for unknown e-mails.
@@ -84,7 +118,7 @@ function parseLicenseDate(raw) {
  */
 router.post(
   '/register',
-  authLimiter,
+  authIpLimiter,
   asyncHandler(async (req, res) => {
     const { name, email, password, phone } = req.body;
     if (req.body.role !== undefined && req.body.role !== ROLES.BUYER) {
@@ -111,7 +145,8 @@ router.post(
 /** POST /api/auth/login { email, password } */
 router.post(
   '/login',
-  authLimiter,
+  authIpLimiter,
+  loginAccountLimiter,
   asyncHandler(async (req, res) => {
     const email = String(req.body.email || '').toLowerCase().trim();
     const password = String(req.body.password || '');
@@ -208,6 +243,7 @@ router.patch(
 router.patch(
   '/me/password',
   protect,
+  passwordChangeLimiter,
   asyncHandler(async (req, res) => {
     const { currentPassword, newPassword } = req.body;
     const user = await User.findById(req.user._id).select('+passwordHash');
@@ -232,11 +268,27 @@ router.patch(
 );
 
 /**
+ * POST /api/auth/logout - ends the session on the server, not only in this browser: tokenVersion is
+ * incremented, so every token issued so far (this device and any other) is rejected from now on, and open
+ * real-time connections are closed.
+ */
+router.post(
+  '/logout',
+  protect,
+  asyncHandler(async (req, res) => {
+    await User.updateOne({ _id: req.user._id }, { $inc: { tokenVersion: 1 } });
+    disconnectUserSockets(req.user._id);
+    res.json({ success: true, message: 'You have been signed out on all devices.' });
+  })
+);
+
+/**
  * POST /api/auth/forgot-password { email }
  * Always answers the same way, whether or not the account exists, so it can't be used to probe e-mails.
  */
 router.post(
   '/forgot-password',
+  authIpLimiter,
   resetRequestLimiter,
   asyncHandler(async (req, res) => {
     const email = String(req.body.email || '').toLowerCase().trim();
@@ -252,7 +304,7 @@ router.post(
 /** POST /api/auth/reset-password { token, password } */
 router.post(
   '/reset-password',
-  authLimiter,
+  authIpLimiter,
   asyncHandler(async (req, res) => {
     const password = String(req.body.password || '');
     if (!PASSWORD_RULE.test(password)) {

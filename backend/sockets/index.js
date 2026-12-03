@@ -39,10 +39,11 @@ function registerSocketHandlers(io) {
   io.use(async (socket, next) => {
     try {
       const token = socket.handshake.auth?.token || extractBearer(socket.handshake.headers?.authorization);
-      const { user, issuedAt } = await resolveUserFromToken(token);
+      const { user, issuedAt, version } = await resolveUserFromToken(token);
       socket.data.userId = String(user._id);
       socket.data.role = user.role;
       socket.data.issuedAt = issuedAt;
+      socket.data.version = version;
       next();
     } catch (err) {
       const e = new Error(err.message || 'Unauthorized');
@@ -60,7 +61,7 @@ function registerSocketHandlers(io) {
     // Always load a fresh user so verification/suspension/password changes take effect immediately.
     const currentUser = async () => {
       const user = await User.findById(userId);
-      if (!user || !user.isActive || user.tokenIssuedBeforePasswordChange(socket.data.issuedAt)) {
+      if (!user || !user.isActive || user.tokenIssuedBeforePasswordChange(socket.data.issuedAt) || (user.tokenVersion || 0) !== socket.data.version) {
         socket.disconnect(true);
         throw new Error('Session no longer valid - please log in again');
       }

@@ -1331,6 +1331,79 @@ test('uploads: images are kept in the database, served after the disk copy is lo
   assert.equal((await get('/uploads/logos/..%2F..%2Fserver.js')).status, 404);
 });
 
+// ── 24b. Sign-in hardening: generic errors, sign-out everywhere, suspension, per-account limit ──
+test('auth hardening: generic sign-in errors, sign-out on all devices, suspension and the per-account attempt limit', async () => {
+  const reg = await ok('POST', '/auth/register', null, { role: 'buyer', name: 'Auth Tester', email: 'auth@e2e.test', password: 'AuthTest123', phone: '+94771110000' });
+  assert.equal(reg.user.tokenVersion, undefined, 'the token version is never sent to the client');
+
+  // The same answer for a wrong password and an unknown e-mail; e-mails are case-insensitive.
+  const wrong = await api('POST', '/auth/login', null, { email: 'auth@e2e.test', password: 'NotIt12345' });
+  const unknown = await api('POST', '/auth/login', null, { email: 'ghost@e2e.test', password: 'NotIt12345' });
+  assert.equal(wrong.status, 401);
+  assert.equal(unknown.status, 401);
+  assert.equal(wrong.body.message, 'Incorrect email or password');
+  assert.equal(unknown.body.message, wrong.body.message);
+  const upper = await ok('POST', '/auth/login', null, { email: '  AUTH@E2E.TEST ', password: 'AuthTest123' });
+
+  // Sign-up validation.
+  assert.equal((await api('POST', '/auth/register', null, { name: 'Weak', email: 'weak@e2e.test', password: 'short', phone: '+94771110001' })).status, 400);
+  assert.equal((await api('POST', '/auth/register', null, { name: 'Bad', email: 'not-an-email', password: 'Valid12345', phone: '+94771110002' })).status, 400);
+  assert.equal((await api('POST', '/auth/register', null, { name: 'Dup', email: 'Auth@e2e.test', password: 'Valid12345', phone: '+94771110003' })).status, 409);
+
+  // A tampered token is refused.
+  const [h, , sig] = upper.token.split('.');
+  const forgedBody = Buffer.from(JSON.stringify({ sub: reg.user._id || reg.user.id, role: 'admin', ver: 0 })).toString('base64url');
+  assert.equal((await api('GET', '/auth/me', `${h}.${forgedBody}.${sig}`)).status, 401);
+
+  // Sign out on all devices: every earlier token stops working and open sockets are closed.
+  const socket = await connect(upper.token);
+  const closed = new Promise((resolve) => socket.once('disconnect', resolve));
+  const bye = await ok('POST', '/auth/logout', upper.token);
+  assert.match(bye.message, /signed out on all devices/);
+  await closed;
+  for (const token of [reg.token, upper.token]) {
+    const res = await api('GET', '/auth/me', token);
+    assert.equal(res.status, 401);
+    assert.equal(res.body.code, 'SESSION_ENDED');
+  }
+  assert.equal((await api('POST', '/auth/logout', upper.token)).status, 401);
+  await assert.rejects(connect(upper.token), 'a signed-out token cannot open a socket');
+  const again = await ok('POST', '/auth/login', null, { email: 'auth@e2e.test', password: 'AuthTest123' });
+  assert.equal((await api('GET', '/auth/me', again.token)).status, 200, 'signing in again works');
+
+  // Changing the password: wrong current password and weak new password are refused; other sessions end.
+  await sleep(1100); // the next token must be issued in a later second than this login's
+  assert.equal((await api('PATCH', '/auth/me/password', again.token, { currentPassword: 'Wrong12345', newPassword: 'NewAuth1234' })).status, 400);
+  assert.equal((await api('PATCH', '/auth/me/password', again.token, { currentPassword: 'AuthTest123', newPassword: 'short' })).status, 400);
+  const changed = await ok('PATCH', '/auth/me/password', again.token, { currentPassword: 'AuthTest123', newPassword: 'NewAuth1234' });
+  const stale = await api('GET', '/auth/me', again.token);
+  assert.equal(stale.status, 401);
+  assert.equal(stale.body.code, 'PASSWORD_CHANGED');
+  assert.equal((await api('GET', '/auth/me', changed.token)).status, 200);
+
+  // Suspension: the right password gets a clear 403, a wrong one stays generic, existing tokens stop working.
+  await ok('PATCH', `/admin/users/${reg.user._id || reg.user.id}/status`, S.admin, { isActive: false });
+  const suspended = await api('POST', '/auth/login', null, { email: 'auth@e2e.test', password: 'NewAuth1234' });
+  assert.equal(suspended.status, 403);
+  assert.equal(suspended.body.code, 'ACCOUNT_SUSPENDED');
+  const suspendedWrong = await api('POST', '/auth/login', null, { email: 'auth@e2e.test', password: 'Wrong12345' });
+  assert.equal(suspendedWrong.status, 401, 'a wrong password does not reveal that the account is suspended');
+  assert.equal((await api('GET', '/auth/me', changed.token)).status, 403);
+  await ok('PATCH', `/admin/users/${reg.user._id || reg.user.id}/status`, S.admin, { isActive: true });
+
+  // Per-account limit: after 10 failed attempts even the right password is refused; other accounts are unaffected.
+  await ok('POST', '/auth/register', null, { role: 'buyer', name: 'Limit Tester', email: 'limit@e2e.test', password: 'Limit12345', phone: '+94771110004' });
+  for (let i = 0; i < 10; i += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    assert.equal((await api('POST', '/auth/login', null, { email: 'limit@e2e.test', password: `Wrong${i}12345` })).status, 401);
+  }
+  const limited = await api('POST', '/auth/login', null, { email: 'LIMIT@e2e.test', password: 'Limit12345' });
+  assert.equal(limited.status, 429);
+  assert.equal(limited.body.code, 'AUTH_ACCOUNT_RATE_LIMIT');
+  assert.match(limited.body.message, /reset your password/);
+  assert.equal((await api('POST', '/auth/login', null, { email: 'auth@e2e.test', password: 'NewAuth1234' })).status, 200, 'another account still signs in');
+});
+
 // ── 25. End of run: escrow conservation and rank-only privacy across everything above ──────
 test('end of run: every order\'s escrow ledger balances, every wallet equals the ledger, and no vendor saw another vendor\'s price', async () => {
   const orders = await Order.find().lean();

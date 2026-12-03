@@ -8,7 +8,7 @@ const { ROLES } = require('../config/constants');
 const JWT_ALGORITHM = 'HS256';
 
 function signToken(user) {
-  return jwt.sign({ sub: String(user._id), role: user.role }, config.jwtSecret, {
+  return jwt.sign({ sub: String(user._id), role: user.role, ver: user.tokenVersion || 0 }, config.jwtSecret, {
     algorithm: JWT_ALGORITHM,
     expiresIn: config.jwtExpiresIn,
   });
@@ -39,8 +39,13 @@ async function resolveUserFromToken(token) {
   if (user.tokenIssuedBeforePasswordChange(payload.iat)) {
     throw ApiError.unauthorized('Your password was changed. Please log in again.', { code: 'PASSWORD_CHANGED' });
   }
+  // Tokens from before the user signed out (tokenVersion was incremented) are no longer valid.
+  // Tokens issued before this field existed carry no `ver` and count as version 0.
+  if ((payload.ver || 0) !== (user.tokenVersion || 0)) {
+    throw ApiError.unauthorized('You were signed out. Please sign in again.', { code: 'SESSION_ENDED' });
+  }
   if (!user.isActive) throw ApiError.forbidden('Your account has been suspended. Please contact support.', { code: 'ACCOUNT_SUSPENDED' });
-  return { user, issuedAt: payload.iat };
+  return { user, issuedAt: payload.iat, version: payload.ver || 0 };
 }
 
 const protect = asyncHandler(async (req, _res, next) => {

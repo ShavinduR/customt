@@ -59,7 +59,7 @@ function createApp() {
     '/api',
     rateLimit({
       windowMs: 60 * 1000,
-      limit: 600,
+      limit: config.rateLimits.apiPerMinute, // API_RATE_LIMIT_PER_MIN, default 600
       standardHeaders: 'draft-7',
       legacyHeaders: false,
       message: { success: false, message: 'Too many requests, please slow down.' },

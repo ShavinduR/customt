@@ -116,6 +116,9 @@ const userSchema = new mongoose.Schema(
     lastLoginAt: { type: Date },
     // Login tokens issued before this moment are rejected (set on every password change or reset).
     passwordChangedAt: { type: Date },
+    // Every session token carries the version it was issued with; signing out (POST /api/auth/logout)
+    // increments it, so all earlier tokens stop working on the server, not only in the browser.
+    tokenVersion: { type: Number, default: 0, min: 0 },
   },
   {
     timestamps: true,
@@ -123,6 +126,7 @@ const userSchema = new mongoose.Schema(
       virtuals: true,
       transform(_doc, ret) {
         delete ret.passwordHash;
+        delete ret.tokenVersion;
         ret.facebookLinked = Boolean(ret.oauth?.facebook?.id);
         delete ret.oauth;
         delete ret.__v;

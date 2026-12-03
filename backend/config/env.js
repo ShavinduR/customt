@@ -14,9 +14,10 @@ function assertRequiredEnv() {
     );
     process.exit(1);
   }
-  if (softClose.errors.length) {
+  const configErrors = [...softClose.errors, ...rateLimits.errors];
+  if (configErrors.length) {
     // eslint-disable-next-line no-console
-    console.error(`[config] ${softClose.errors.join('; ')}`);
+    console.error(`[config] ${configErrors.join('; ')}`);
     process.exit(1);
   }
   if (process.env.NODE_ENV === 'production' && process.env.JWT_SECRET.length < 32) {
@@ -55,6 +56,37 @@ function readSoftClose(env = process.env) {
 }
 const softClose = readSoftClose();
 
+/**
+ * Rate limits (staging may raise them for a lab where every participant shares one IP address).
+ *  AUTH_RATE_LIMIT_ACCOUNT   failed sign-in / password-change attempts per account per window (default 10)
+ *  AUTH_RATE_LIMIT_IP        sign-in, sign-up and password-reset requests per IP per window (default 300)
+ *  AUTH_RATE_LIMIT_WINDOW_MIN window length in minutes (default 15)
+ *  API_RATE_LIMIT_PER_MIN    all /api requests per IP per minute (default 600)
+ * Whole numbers > 0; an invalid value is reported by assertRequiredEnv (the server refuses to start).
+ */
+function readRateLimits(env = process.env) {
+  const errors = [];
+  const read = (name, fallback) => {
+    const raw = env[name];
+    if (raw === undefined || String(raw).trim() === '') return fallback;
+    const text = String(raw).trim();
+    const value = Number(text);
+    if (!/^\d+$/.test(text) || !Number.isSafeInteger(value) || value <= 0) {
+      errors.push(`${name} must be a positive whole number (got "${raw}")`);
+      return fallback;
+    }
+    return value;
+  };
+  return {
+    authPerAccount: read('AUTH_RATE_LIMIT_ACCOUNT', 10),
+    authPerIp: read('AUTH_RATE_LIMIT_IP', 300),
+    authWindowMinutes: read('AUTH_RATE_LIMIT_WINDOW_MIN', 15),
+    apiPerMinute: read('API_RATE_LIMIT_PER_MIN', 600),
+    errors,
+  };
+}
+const rateLimits = readRateLimits();
+
 const toInt = (value, fallback) => {
   const parsed = Number.parseInt(value, 10);
   return Number.isFinite(parsed) ? parsed : fallback;
@@ -66,7 +98,9 @@ const config = {
   port: toInt(process.env.PORT, 5000),
   mongoUri: process.env.MONGO_URI,
   jwtSecret: process.env.JWT_SECRET,
-  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
+  // Session length. 24 hours by default; POST /api/auth/logout also ends sessions on the server (tokenVersion).
+  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '24h',
+  rateLimits: { authPerAccount: rateLimits.authPerAccount, authPerIp: rateLimits.authPerIp, authWindowMinutes: rateLimits.authWindowMinutes, apiPerMinute: rateLimits.apiPerMinute },
   clientUrls: (process.env.CLIENT_URL || 'http://localhost:5173')
     .split(',')
     .map((url) => url.trim())
@@ -109,4 +143,4 @@ const config = {
   },
 };
 
-module.exports = { config, assertRequiredEnv, readSoftClose };
+module.exports = { config, assertRequiredEnv, readSoftClose, readRateLimits };
