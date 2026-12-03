@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { useEffect, useId, useRef, useState } from 'react';
+import { cloneElement, isValidElement, useEffect, useId, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Info, Loader2, X, XCircle, Star } from 'lucide-react';
 import { statusMeta } from '../../utils/status';
 import { formatCountdown } from '../../utils/format';
@@ -304,17 +304,46 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
 
 // ─────────────────────────── Form controls ───────────────────────────
 
+/**
+ * A labelled form control. When `htmlFor` is given and the child is one of the form controls below
+ * (Input, Select, Textarea, PasswordInput), the child gets that id and is linked to the hint or error text
+ * (aria-describedby, aria-invalid), so screen readers announce the message with the field.
+ */
 export function Field({ label, hint, error, required, children, htmlFor, className }) {
+  const messageId = htmlFor ? `${htmlFor}-${error ? 'error' : 'hint'}` : undefined;
+  const message = error || hint;
+  let control = children;
+  if (htmlFor && isValidElement(children) && children.type?.fieldControl) {
+    const describedBy = [children.props['aria-describedby'], message ? messageId : null].filter(Boolean).join(' ') || undefined;
+    control = cloneElement(children, {
+      id: children.props.id || htmlFor,
+      'aria-describedby': describedBy,
+      'aria-invalid': error ? true : children.props['aria-invalid'],
+      invalid: children.props.invalid ?? Boolean(error),
+    });
+  }
   return (
     <div className={className}>
       {label && (
         <label htmlFor={htmlFor} className="mb-1.5 block text-sm font-medium text-slate-700">
           {label}
-          {required && <span className="ml-0.5 text-red-500">*</span>}
+          {required && (
+            <span className="ml-0.5 text-red-500" aria-hidden="true">
+              *
+            </span>
+          )}
         </label>
       )}
-      {children}
-      {error ? <p className="mt-1 text-xs text-red-600">{error}</p> : hint ? <p className="mt-1 text-xs text-slate-500">{hint}</p> : null}
+      {control}
+      {error ? (
+        <p id={messageId} className="mt-1 text-xs text-red-600">
+          {error}
+        </p>
+      ) : hint ? (
+        <p id={messageId} className="mt-1 text-xs text-slate-500">
+          {hint}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -334,6 +363,7 @@ export function Input({ invalid, className, icon: Icon, ...props }) {
   }
   return <input className={cx(inputBase, inputTone(invalid), 'h-10', className)} {...props} />;
 }
+Input.fieldControl = true;
 
 export function Select({ invalid, className, children, ...props }) {
   return (
@@ -342,10 +372,12 @@ export function Select({ invalid, className, children, ...props }) {
     </select>
   );
 }
+Select.fieldControl = true;
 
 export function Textarea({ invalid, className, ...props }) {
   return <textarea className={cx(inputBase, inputTone(invalid), 'py-2', className)} {...props} />;
 }
+Textarea.fieldControl = true;
 
 // ─────────────────────────── Countdown ───────────────────────────
 

@@ -1,15 +1,20 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { ArrowLeft, Mail, MailCheck, Send } from 'lucide-react';
 import { authApi } from '../../api/client';
 import AuthShell from './AuthShell';
+import WakingNotice from '../../components/auth/WakingNotice';
+import { useServerWarmup, useSlowRequest } from '../../hooks/useServerWarmup';
 import { Alert, Button, ErrorList, Field, Input } from '../../components/ui';
 
 const EMAIL_RULE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function ForgotPassword() {
-  const [email, setEmail] = useState('');
+  const location = useLocation();
+  const [email, setEmail] = useState(location.state?.email || '');
   const [busy, setBusy] = useState(false);
+  const slow = useSlowRequest(busy);
+  useServerWarmup();
   const [error, setError] = useState(null);
   const [sentTo, setSentTo] = useState(null);
   const [touched, setTouched] = useState(false);
@@ -63,10 +68,13 @@ export default function ForgotPassword() {
       <form onSubmit={submit} className="space-y-4" noValidate>
         <Field label="Email" htmlFor="forgot-email" error={invalid ? 'Enter a valid email address' : null}>
           <Input
-            id="forgot-email"
             icon={Mail}
             type="email"
+            inputMode="email"
             autoComplete="email"
+            autoCapitalize="none"
+            spellCheck={false}
+            className="h-11 sm:h-10"
             autoFocus
             value={email}
             onChange={(e) => setEmail(e.target.value)}
@@ -74,6 +82,7 @@ export default function ForgotPassword() {
           />
         </Field>
         <ErrorList error={error} />
+        <WakingNotice show={slow} />
         <Button type="submit" size="lg" className="w-full" icon={Send} loading={busy}>
           Send reset link
         </Button>

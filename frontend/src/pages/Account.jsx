@@ -3,6 +3,8 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { AlertCircle, BadgeCheck, CheckCircle2, KeyRound, Save, ShieldCheck, UserCircle, Wallet } from 'lucide-react';
 import { authApi, facebookLoginUrl } from '../api/client';
 import { FacebookLogo } from '../components/auth/FacebookButton';
+import PasswordInput from '../components/auth/PasswordInput';
+import PasswordChecklist from '../components/auth/PasswordChecklist';
 import { useAuth } from '../context/AuthContext';
 import { useCatalog } from '../context/CatalogContext';
 import { useSocketEvents } from '../context/SocketContext';
@@ -145,12 +147,18 @@ function PasswordCard() {
     <Card>
       <CardHeader icon={KeyRound} title="Change password" />
       <form onSubmit={submit} className="space-y-4 p-5">
-        <Field label="Current password">
-          <Input type="password" autoComplete="current-password" value={form.currentPassword} onChange={(e) => setForm((f) => ({ ...f, currentPassword: e.target.value }))} />
+        <Field label="Current password" htmlFor="account-current-password">
+          <PasswordInput autoComplete="current-password" value={form.currentPassword} onChange={(e) => setForm((f) => ({ ...f, currentPassword: e.target.value }))} />
         </Field>
-        <Field label="New password" hint="8-64 characters with a letter and a number">
-          <Input type="password" autoComplete="new-password" value={form.newPassword} onChange={(e) => setForm((f) => ({ ...f, newPassword: e.target.value }))} />
+        <Field label="New password" htmlFor="account-new-password">
+          <PasswordInput
+            autoComplete="new-password"
+            value={form.newPassword}
+            onChange={(e) => setForm((f) => ({ ...f, newPassword: e.target.value }))}
+            aria-describedby="account-new-password-rules"
+          />
         </Field>
+        <PasswordChecklist id="account-new-password-rules" password={form.newPassword} />
         <ErrorList error={error} />
         <Button type="submit" variant="secondary" loading={busy} disabled={!form.currentPassword || !form.newPassword}>
           Update password
@@ -285,26 +293,26 @@ export default function Account() {
           <CardHeader icon={UserCircle} title="Profile" subtitle={user.email} />
           <form onSubmit={save} className="space-y-4 p-5">
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Full name">
+              <Field label="Full name" htmlFor="account-name">
                 <Input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
               </Field>
-              <Field label="Phone">
+              <Field label="Phone" htmlFor="account-phone">
                 <Input value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} />
               </Field>
             </div>
             {isVendor && (
               <>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="Company name">
+                  <Field label="Company name" htmlFor="account-company">
                     <Input value={form.companyName} onChange={(e) => setForm((f) => ({ ...f, companyName: e.target.value }))} />
                   </Field>
-                  <Field label="Business reg. no." hint="Contact an administrator to change this">
+                  <Field label="Business reg. no." hint="Contact an administrator to change this" htmlFor="account-brn">
                     <Input value={user.businessRegNo || ''} disabled />
                   </Field>
-                  <Field label="Max capacity per order (pcs)">
+                  <Field label="Max capacity per order (pcs)" htmlFor="account-capacity">
                     <Input type="number" min="1" value={form.maxCapacity} onChange={(e) => setForm((f) => ({ ...f, maxCapacity: e.target.value }))} />
                   </Field>
-                  <Field label="License expiry">
+                  <Field label="License expiry" htmlFor="account-license">
                     <Input type="date" value={form.licenseExpiryDate} onChange={(e) => setForm((f) => ({ ...f, licenseExpiryDate: e.target.value }))} />
                   </Field>
                 </div>

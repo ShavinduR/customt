@@ -31,16 +31,38 @@ export function AuthProvider({ children }) {
   const [restoreRun, setRestoreRun] = useState(0);
   const restoreRunRef = useRef(0);
 
+  // Why the last session ended (expired, signed out elsewhere, password changed); shown on the sign-in page.
+  const [sessionNotice, setSessionNotice] = useState(null);
+
   const logout = useCallback(() => {
     tokenStore.clear();
     setToken(null);
     setUser(null);
   }, []);
 
-  useEffect(() => {
-    setUnauthorizedHandler(logout);
-    return () => setUnauthorizedHandler(null);
+  /** The server refused the saved session: sign out here and say why on the sign-in page. */
+  const endSession = useCallback(
+    (err) => {
+      if (tokenStore.get()) setSessionNotice(err?.message || 'Your session has ended. Please sign in again.');
+      logout();
+    },
+    [logout]
+  );
+
+  /** "Sign out": ends the session on the server too (every device), then here. Never waits on a slow server. */
+  const signOut = useCallback(() => {
+    const current = tokenStore.get();
+    if (current) authApi.logout(current).catch(() => {});
+    setSessionNotice(null);
+    logout();
   }, [logout]);
+
+  const clearSessionNotice = useCallback(() => setSessionNotice(null), []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(endSession);
+    return () => setUnauthorizedHandler(null);
+  }, [endSession]);
 
   /**
    * Restores the saved session. Only a real "no" from the server (401 / 403) signs the user out. While the
@@ -70,7 +92,7 @@ export function AuthProvider({ children }) {
         } catch (err) {
           if (!live()) return;
           if (!isRetryableError(err) && !(err.status >= 500)) {
-            logout(); // 401 expired / 403 suspended: the session really is over
+            endSession(err); // 401 expired or signed out / 403 suspended: the session really is over
             setInitialising(false);
             return;
           }
@@ -94,6 +116,7 @@ export function AuthProvider({ children }) {
   const retryRestore = useCallback(() => setRestoreRun((n) => n + 1), []);
 
   const applySession = useCallback((res) => {
+    setSessionNotice(null);
     tokenStore.set(res.token);
     setUser(res.user);
     setToken(res.token);
@@ -119,8 +142,26 @@ export function AuthProvider({ children }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, token, initialising, restore, retryRestore, isAuthenticated: Boolean(user), login, register, exchangeLoginCode, completeFacebookSignup, logout, refreshUser, setUser, replaceToken }),
-    [user, token, initialising, restore, retryRestore, login, register, exchangeLoginCode, completeFacebookSignup, logout, refreshUser, replaceToken]
+    () => ({
+      user,
+      token,
+      initialising,
+      restore,
+      retryRestore,
+      isAuthenticated: Boolean(user),
+      login,
+      register,
+      exchangeLoginCode,
+      completeFacebookSignup,
+      logout,
+      signOut,
+      sessionNotice,
+      clearSessionNotice,
+      refreshUser,
+      setUser,
+      replaceToken,
+    }),
+    [user, token, initialising, restore, retryRestore, login, register, exchangeLoginCode, completeFacebookSignup, logout, signOut, sessionNotice, clearSessionNotice, refreshUser, replaceToken]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

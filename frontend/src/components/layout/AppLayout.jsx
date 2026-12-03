@@ -55,7 +55,7 @@ export function Logo({ to = '/' }) {
 }
 
 function UserMenu() {
-  const { user, logout } = useAuth();
+  const { user, signOut } = useAuth();
   const pwa = usePwa();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -70,7 +70,13 @@ function UserMenu() {
 
   return (
     <div className="relative" ref={ref}>
-      <button type="button" onClick={() => setOpen((v) => !v)} className="flex items-center gap-2 rounded-lg p-1 pr-2 hover:bg-slate-100">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-label="Account menu"
+        aria-expanded={open}
+        className="flex items-center gap-2 rounded-lg p-1 pr-2 hover:bg-slate-100"
+      >
         <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-100 text-sm font-semibold text-brand-700">{initials(user.name)}</span>
         <span className="hidden text-left 2xl:block">
           <span className="block max-w-[10rem] truncate text-sm font-medium text-slate-900">{user.companyName || user.name}</span>
@@ -110,7 +116,7 @@ function UserMenu() {
             type="button"
             className="flex w-full items-center gap-2 px-4 py-2 text-sm text-red-600 hover:bg-red-50"
             onClick={() => {
-              logout();
+              signOut();
               navigate('/login');
             }}
           >
